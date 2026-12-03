@@ -60,6 +60,73 @@ export function floorRing(
   return onOverlay(mesh);
 }
 
+/**
+ * Four corner brackets round whatever you'd work on if you pressed the button. First person
+ * has no view of the ring on the floor under a fixture on the wall in front of you; this sits
+ * on the thing itself.
+ */
+export class TargetBrackets {
+  readonly sprite: THREE.Sprite;
+  private readonly texture: THREE.CanvasTexture;
+
+  constructor() {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const corners = (width: number, style: string) => {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = style;
+      for (const [x, y] of [
+        [1, 1],
+        [-1, 1],
+        [1, -1],
+        [-1, -1],
+      ] as const) {
+        ctx.beginPath();
+        ctx.moveTo(64 - x * 54, 64 - y * 32);
+        ctx.lineTo(64 - x * 54, 64 - y * 54);
+        ctx.lineTo(64 - x * 32, 64 - y * 54);
+        ctx.stroke();
+      }
+    };
+    // A dark edge keeps it readable against a white wall.
+    corners(9, 'rgba(0,0,0,0.55)');
+    corners(4.5, '#ffffff');
+    this.texture = new THREE.CanvasTexture(c);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.sprite = new THREE.Sprite(
+      asOverlay(
+        new THREE.SpriteMaterial({ map: this.texture, depthTest: false, transparent: true }),
+      ),
+    );
+    this.sprite.renderOrder = 20;
+    this.sprite.visible = false;
+    onOverlay(this.sprite);
+  }
+
+  /** Frame a spot `size` tiles across; `ready` false greys it (you can't work it yet). */
+  show(x: number, y: number, z: number, size: number, color: number, ready: boolean, time: number) {
+    this.sprite.visible = true;
+    this.sprite.position.set(x, y, z);
+    // Breathes in and out while it's yours to take.
+    this.sprite.scale.setScalar(size * (ready ? 1 + Math.sin(time * 5) * 0.045 : 1));
+    this.sprite.material.color.setHex(color);
+    this.sprite.material.opacity = ready ? 0.95 : 0.55;
+  }
+
+  hide() {
+    this.sprite.visible = false;
+  }
+
+  dispose() {
+    this.texture.dispose();
+    this.sprite.material.dispose();
+  }
+}
+
 /** Radial progress dial (hold-to-interact, fixture recharge), redrawn only when it changes. */
 export class Dial {
   readonly sprite: THREE.Sprite;
@@ -352,13 +419,17 @@ export class SpeechBubble {
     this.age = 0;
   }
 
-  /** Follow a world point; visible only while fresh and while `audible`. */
-  update(x: number, y: number, z: number, dt: number, audible: boolean) {
+  /**
+   * Follow a world point; visible only while fresh and while `audible`. `size` scales it (seen
+   * from a few steps away rather than from above, a bubble wants to be smaller).
+   */
+  update(x: number, y: number, z: number, dt: number, audible: boolean, size = 1) {
     this.age += dt;
     const t = this.age / SpeechBubble.LIFE;
     this.sprite.visible = audible && t < 1;
     if (!this.sprite.visible) return;
-    this.sprite.position.set(x, y + Math.min(1, this.age * 6) * 0.1, z);
+    this.sprite.scale.set(2.4 * size, 0.6 * size, 1);
+    this.sprite.position.set(x, y + Math.min(1, this.age * 6) * 0.1 * size, z);
     this.sprite.material.opacity = 1 - Math.max(0, (t - 0.75) / 0.25);
   }
 

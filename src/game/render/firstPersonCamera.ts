@@ -53,6 +53,11 @@ export class FirstPersonCamera {
     return { phase: this.phase, amount: this.stride };
   }
 
+  /** The shape of the view and its field of view at rest (degrees, up and down). */
+  get frame() {
+    return { aspect: this.aspect, fov: verticalFov(this.aspect) };
+  }
+
   /** Movement directions for the input controller: forward and right of where you look. */
   get basis() {
     return lookBasis(this.look.yaw);

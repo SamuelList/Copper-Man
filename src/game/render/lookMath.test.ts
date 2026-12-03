@@ -1,4 +1,12 @@
-import { applyLook, bearingTo, headBob, lookBasis, MAX_PITCH, verticalFov } from './lookMath';
+import {
+  applyLook,
+  bearingTo,
+  headBob,
+  horizontalFov,
+  lookBasis,
+  MAX_PITCH,
+  verticalFov,
+} from './lookMath';
 
 describe('first-person look math', () => {
   it('turns right with positive x and wraps around', () => {
@@ -40,7 +48,15 @@ describe('first-person look math', () => {
     expect(verticalFov(16 / 9)).toBeGreaterThan(60);
     expect(verticalFov(16 / 9)).toBeLessThan(70);
     expect(verticalFov(2.4)).toBe(58); // ultra-wide phone
-    expect(verticalFov(0.5)).toBe(82); // portrait
+    expect(verticalFov(0.5)).toBe(96); // portrait
+  });
+
+  it("doesn't leave a phone held upright looking down a tube", () => {
+    // An iPhone's screen, upright, between its status bar and home indicator.
+    const aspect = 390 / 751;
+    expect(horizontalFov(aspect, verticalFov(aspect))).toBeGreaterThan(58);
+    // And a monitor still sees what it always did.
+    expect(horizontalFov(16 / 9, verticalFov(16 / 9))).toBeCloseTo(96);
   });
 
   it('bobs the head only while moving, once per step', () => {

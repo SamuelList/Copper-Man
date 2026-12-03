@@ -35,6 +35,7 @@ import {
   PopFx,
   Sparks,
   SpeechBubble,
+  TargetBrackets,
   textSprite,
 } from './render/markers';
 import { createWorldShading, MaterialKit } from './render/materials';
@@ -96,6 +97,20 @@ const TURN_RATE = 2.6;
 const SHADOW_LEAD = 8;
 /** How far first person looks for things to draw, pixels. */
 const VIEW_RANGE = TILE_SIZE * 90;
+/**
+ * First person: someone this close (pixels) isn't drawn. They'd be walking through you, and
+ * the inside of a head is not a pretty sight.
+ */
+const FACE_TO_FACE = TILE_SIZE * 0.27;
+/** First person: how far ahead of your eyes a pop-up about yourself appears, tiles. */
+const POP_AHEAD = 0.9;
+/** First person: where on each kind of thing the target frame sits (height, size; tiles). */
+const TARGET_FRAME = {
+  fixture: { y: 0.55, size: 0.62 },
+  door: { y: 0.8, size: 0.8 },
+  van: { y: 0.7, size: 1 },
+  coworker: { y: 0.4, size: 0.62 },
+} as const;
 
 interface NpcViews {
   actor: ActorView;
@@ -166,6 +181,9 @@ export class GameEngine {
   /** Cycles through each speaker's lines so they don't repeat the same one. */
   private remarks = 0;
   private readonly focusRing = floorRing(0.5, 0.6, PALETTE.focus);
+  private readonly focusFrame = new TargetBrackets();
+  /** People you can hear but not see this frame (first person shows them on the ring). */
+  private readonly heardFrom: Vec2[] = [];
   private readonly progress = new Dial('#ffb74d');
   private readonly recharge = new Map<string, Dial>();
   private readonly zzz = textSprite('z Z z', '#d1c4e9', 0.45, '#311b92');
@@ -292,6 +310,7 @@ export class GameEngine {
 
     this.scene.add(
       this.focusRing,
+      this.focusFrame.sprite,
       this.progress.sprite,
       this.zzz,
       this.sparks.points,
@@ -410,7 +429,7 @@ export class GameEngine {
       this.custodian?.bubble.say(line, '#c62828');
     });
     events.on('player:squeak', ({ pos }) => {
-      this.pops.pop('SQUEAK!', '#b3e5fc', 0x81d4fa, toWorld(pos.x), toWorld(pos.y));
+      this.pops.pop('SQUEAK!', '#b3e5fc', 0x81d4fa, ...this.aheadOf(pos));
     });
     events.on('student:laughed', ({ studentId }) => {
       const i = this.session.students.findIndex((st) => st.id === studentId);
@@ -437,14 +456,35 @@ export class GameEngine {
       } else this.pops.pop('ROUGH', '#cfd8dc', 0x90a4ae, x, z);
     });
     events.on('gadget:used', ({ id, pos }) => {
-      const x = toWorld(pos.x);
-      const z = toWorld(pos.y);
-      if (id === 'energy-drink') this.pops.pop('GLUG!', '#80deea', 0x4dd0e1, x, z);
+      const [x, z] = this.aheadOf(pos);
+      if (id === 'energy-drink') {
+        this.pops.pop('GLUG!', '#80deea', 0x4dd0e1, x, z);
+        this.hands.play('drink');
+      }
+      if (id === 'whoopee-cushion') this.hands.play('throw');
       if (id === 'bolt-cutters') {
         this.pops.pop('SNIP!', '#ffcc80', 0xffb74d, x, z);
         this.sparks.emit(x, 0.6, z, 14);
+        this.hands.play('snip');
       }
     });
+    // In first person your own hands tell the story: the pull that frees a piece, and up they
+    // go when you're caught.
+    events.on('scrap:collected', () => this.hands.play('grab'));
+    events.on('player:caught', () => this.hands.play('caught'));
+    events.on('player:talkedOut', () => this.hands.play('caught'));
+  }
+
+  /**
+   * Where a pop-up about the worker themselves goes: over their head from above, and a step
+   * ahead of their eyes in first person (where they stand is behind the camera).
+   */
+  private aheadOf(pos: Vec2): [number, number] {
+    const x = toWorld(pos.x);
+    const z = toWorld(pos.y);
+    if (this.mode !== 'fps') return [x, z];
+    const forward = this.eyes.basis.screenUp;
+    return [x + forward.x * POP_AHEAD, z + forward.y * POP_AHEAD];
   }
 
   /** Switch between the top-down diorama and the worker's own eyes. */
@@ -453,6 +493,10 @@ export class GameEngine {
     const firstPerson = mode === 'fps';
     this.look = { ...LOOKS[mode] };
     this.world.setFirstPerson(firstPerson);
+    // A marker that shows through walls belongs on a map, not in front of your eyes.
+    for (const v of [this.boss, this.custodian, ...this.students, ...this.teachers]) {
+      v?.ghost.throughWalls(!firstPerson);
+    }
     this.seen.invalidate();
     if (!firstPerson) this.world.cull(null);
     this.mouse.setEnabled(firstPerson);
@@ -537,6 +581,7 @@ export class GameEngine {
     this.renderer.setSize(w, h);
     this.iso.resize(w, h);
     this.eyes.resize(w, h);
+    this.hands.fit(this.eyes.frame.aspect, this.eyes.frame.fov);
     this.fitShadows();
     const buffer = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.post?.setSize(buffer.x, buffer.y);
@@ -646,6 +691,7 @@ export class GameEngine {
     });
 
     // NPCs: hidden by the fog of war unless in your line of sight.
+    this.heardFrom.length = 0;
     const boss = s.boss;
     const bossIcon: IconKind =
       boss.mode === 'chase' ? '!' : boss.mode === 'patrol' || boss.mode === 'inspect' ? '' : '?';
@@ -722,13 +768,22 @@ export class GameEngine {
 
     // Interactions.
     const target = s.currentTarget;
-    this.focusRing.visible = !!target;
+    // (The ring would be a white arc right under your feet in first person.)
+    this.focusRing.visible = !!target && !firstPerson;
     if (target) {
-      this.focusRing.position.set(toWorld(target.pos.x), 0.04, toWorld(target.pos.y));
+      const tx = toWorld(target.pos.x);
+      const tz = toWorld(target.pos.y);
+      const color = target.enabled ? PALETTE.focus : PALETTE.focusDisabled;
+      this.focusRing.position.set(tx, 0.04, tz);
       const mat = this.focusRing.material as THREE.MeshBasicMaterial;
-      mat.color.setHex(target.enabled ? PALETTE.focus : PALETTE.focusDisabled);
+      mat.color.setHex(color);
       mat.opacity = target.enabled ? 0.55 + Math.sin(time * 6) * 0.25 : 0.35;
-    }
+      // From behind your own eyes the ring is under the thing, out of view: frame the thing.
+      const frame = TARGET_FRAME[target.kind];
+      if (firstPerson && !s.interaction) {
+        this.focusFrame.show(tx, frame.y, tz, frame.size, color, target.enabled, time);
+      } else this.focusFrame.hide();
+    } else this.focusFrame.hide();
     const active = s.interaction;
     this.progress.sprite.visible = !!active;
     if (active) {
@@ -760,7 +815,8 @@ export class GameEngine {
           this.recharge.set(f.id, dial);
           this.scene.add(dial.sprite);
         }
-        dial.sprite.visible = true;
+        // (Not through a wall, in first person.)
+        dial.sprite.visible = !firstPerson || this.inSight(f.pos);
         dial.set(1 - f.rechargeLeft / f.rechargeTotal);
       } else if (dial) {
         dial.sprite.visible = false;
@@ -775,7 +831,7 @@ export class GameEngine {
     }
 
     const cw = s.coworker;
-    this.zzz.visible = !cw.found;
+    this.zzz.visible = !cw.found && (!firstPerson || this.inSight(cw.pos));
     this.zzz.position.set(
       toWorld(cw.pos.x) + 0.2,
       0.75 + Math.sin(time * 1.5) * 0.08,
@@ -792,20 +848,22 @@ export class GameEngine {
       const forward = this.eyes.basis.screenUp;
       const right = this.eyes.basis.screenRight;
       const walkSpeed = Math.max(1, Math.hypot(p.vel.x, p.vel.y));
+      const strafe = p.moving ? (p.vel.x * right.x + p.vel.y * right.y) / walkSpeed : 0;
       this.eyes.update(
         toWorld(from.x + (p.pos.x - from.x) * alpha),
         toWorld(from.y + (p.pos.y - from.y) * alpha),
         dt,
-        {
-          sprinting: p.sprinting,
-          strafe: p.moving ? (p.vel.x * right.x + p.vel.y * right.y) / walkSpeed : 0,
-        },
+        { sprinting: p.sprinting, strafe },
       );
       this.hands.update({
         ...this.eyes.gait,
-        working: !!active,
+        job: active?.target.kind ?? null,
+        progress: active ? active.elapsed / active.target.duration : 0,
+        carrying,
         turnX: this.turning.x,
         turnY: this.turning.y,
+        strafe,
+        pitch: this.eyes.pitch,
         time,
         dt,
       });
@@ -823,6 +881,9 @@ export class GameEngine {
         })),
       ];
       if (c) noticing.push({ pos: c.pos, level: c.detection, alarmed: c.mode === 'radio' });
+      // And whoever you can hear moving about behind a wall.
+      for (const pos of this.heardFrom)
+        noticing.push({ pos, level: 0, alarmed: false, heard: true });
       this.threats.update(p.pos, this.eyes.yaw, s.status === 'running' ? noticing : [], time);
       // Shadows where you're looking, not behind you.
       this.world.update(px + forward.x * SHADOW_LEAD, pz + forward.y * SHADOW_LEAD, time);
@@ -884,29 +945,48 @@ export class GameEngine {
     time: number,
   ) {
     const s = this.session;
+    const firstPerson = this.mode === 'fps';
     // Top-down, the fog of war hides whoever is out of sight. In first person walls do that
     // already; the check only saves drawing people who are behind one.
-    const visible = this.mode === 'fps' ? this.inSight(pose.pos) : s.isVisibleToPlayer(pose.pos);
+    const visible = firstPerson ? this.inSight(pose.pos) : s.isVisibleToPlayer(pose.pos);
     const footfalls = v.actor.sync(pose, dt);
     if (visible) this.kickUpDust(footfalls);
-    v.actor.root.visible = visible;
+    const apart = Math.hypot(pose.pos.x - s.player.pos.x, pose.pos.y - s.player.pos.y);
+    v.actor.root.visible = visible && !(firstPerson && apart < FACE_TO_FACE);
     v.cone.group.visible = visible && cone.range > 0;
     if (visible && cone.range > 0) v.cone.update(s.grid, s.grid.sightCorners, cone, coneColor, 1);
-    // You hear what they say if you can see them or they're close enough to hear.
-    v.bubble.update(
-      toWorld(pose.pos.x),
-      iconHeight + 0.45,
-      toWorld(pose.pos.y),
-      dt,
-      visible || s.canHear(pose.pos),
-    );
-    v.icon.sync(pose.pos, icon, iconHeight, time, visible || icon === '!');
+    const audible = s.canHear(pose.pos);
+    if (firstPerson) {
+      // Nothing is drawn through a wall here: what's said out of sight still reaches you as a
+      // message, and the bubble sits just over the head of whoever you can see saying it.
+      v.bubble.update(
+        toWorld(pose.pos.x),
+        iconHeight + 0.12,
+        toWorld(pose.pos.y),
+        dt,
+        visible,
+        0.5,
+      );
+      v.icon.sync(pose.pos, icon, iconHeight - 0.12, time, visible);
+    } else {
+      // You hear what they say if you can see them or they're close enough to hear.
+      v.bubble.update(
+        toWorld(pose.pos.x),
+        iconHeight + 0.45,
+        toWorld(pose.pos.y),
+        dt,
+        visible || audible,
+      );
+      v.icon.sync(pose.pos, icon, iconHeight, time, visible || icon === '!');
+    }
     v.ghost.sync(pose.pos, visible, dt);
 
-    // Footsteps you can hear through walls.
-    const heard = !visible && s.canHear(pose.pos);
-    v.heard.visible = heard;
-    if (heard) {
+    // Footsteps you can hear through walls: a ring on the floor from above, a tick on the
+    // ring round the crosshair in first person.
+    const heard = !visible && audible;
+    if (heard && firstPerson) this.heardFrom.push(pose.pos);
+    v.heard.visible = heard && !firstPerson;
+    if (v.heard.visible) {
       const pulse = (time * 1.4) % 1;
       v.heard.position.set(toWorld(pose.pos.x), 0.05, toWorld(pose.pos.y));
       v.heard.scale.setScalar(0.6 + pulse * 1.4);
@@ -950,6 +1030,7 @@ export class GameEngine {
     this.post?.dispose();
     this.mirror.dispose();
     this.threats.dispose();
+    this.focusFrame.dispose();
     this.world.dispose();
     // Hand the context and its memory back now rather than whenever the canvas is garbage
     // collected: every shift makes a new one, and a phone allows only a few at a time. (Disposed

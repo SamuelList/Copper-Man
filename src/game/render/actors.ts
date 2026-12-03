@@ -170,6 +170,14 @@ export class LastSeenGhost {
     scene.add(this.mesh);
   }
 
+  /**
+   * From above it shows through walls (it marks a spot on the map). Seen from inside the
+   * building, a wall in the way hides it like anything else.
+   */
+  throughWalls(on: boolean) {
+    (this.mesh.material as THREE.MeshBasicMaterial).depthTest = !on;
+  }
+
   /** Call every frame with the NPC's current visibility. */
   sync(pos: Vec2, visible: boolean, dt: number) {
     const mat = this.mesh.material as THREE.MeshBasicMaterial;

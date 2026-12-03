@@ -54,14 +54,24 @@ export function bearingTo(
 }
 
 const HORIZONTAL_FOV = (96 * Math.PI) / 180;
+/** The least and most the view takes in from top to bottom, degrees. */
+const MIN_VERTICAL_FOV = 58;
+const MAX_VERTICAL_FOV = 96;
 
 /**
  * Vertical field of view, degrees, for a screen shape: a comfortable width on a monitor,
- * without the fisheye on an ultra-wide phone or tunnel vision in portrait.
+ * without the fisheye on an ultra-wide phone. A phone held upright gets as much from top to
+ * bottom as a monitor gets from side to side, which still leaves it about 60 degrees across:
+ * enough to see both walls of a corridor, where less felt like looking down a tube.
  */
 export function verticalFov(aspect: number) {
   const fov = (2 * Math.atan(Math.tan(HORIZONTAL_FOV / 2) / aspect) * 180) / Math.PI;
-  return Math.max(58, Math.min(82, fov));
+  return Math.max(MIN_VERTICAL_FOV, Math.min(MAX_VERTICAL_FOV, fov));
+}
+
+/** How much the view takes in from side to side, degrees, given what it takes in top to bottom. */
+export function horizontalFov(aspect: number, vertical: number) {
+  return (2 * Math.atan(Math.tan((vertical * Math.PI) / 360) * aspect) * 180) / Math.PI;
 }
 
 export interface HeadBob {

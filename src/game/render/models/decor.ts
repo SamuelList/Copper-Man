@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { MaterialKit } from '../materials';
 import { metals } from './common';
-import { box, canvasTexture, disc, geo, part, pick, plane, rbox, torus } from './parts';
+import { box, canvasTexture, cyl, disc, geo, part, pick, plane, rbox, torus } from './parts';
 
 /**
  * Flat things hung on walls. Each builder faces +Z with its back on the wall face at z = 0 and
@@ -363,6 +363,135 @@ export const DECOR: Record<string, DecorBuilder> = {
       0.012,
       g,
     ).castShadow = false;
+    return g;
+  },
+
+  /**
+   * A window from the inside: daylight through the glass, the tree line low in it. It glows, so
+   * a room with an outside wall looks like it has one.
+   */
+  daylight: (kit) => {
+    const g = new THREE.Group();
+    const frame = kit.get(0xeceff1, { roughness: 0.5 });
+    part(rbox(0.8, 0.74, 0.04, 0.015), frame, 0, 1.02, 0.0, g);
+    const sky = part(
+      plane(0.68, 0.48),
+      kit.get(0x9db8cf, { emissive: 0x8fb4d8 }),
+      0,
+      1.09,
+      0.022,
+      g,
+    );
+    sky.castShadow = false;
+    const trees = part(
+      plane(0.68, 0.14),
+      kit.get(0x6f8f5a, { emissive: 0x4f7040 }),
+      0,
+      0.78,
+      0.022,
+      g,
+    );
+    trees.castShadow = false;
+    part(box(0.03, 0.62, 0.02), frame, 0, 1.02, 0.03, g);
+    part(box(0.68, 0.03, 0.02), frame, 0, 1.02, 0.03, g);
+    part(rbox(0.86, 0.035, 0.09, 0.012), frame, 0, 0.655, 0.035, g);
+    return g;
+  },
+
+  /** A light switch, at hand height beside a door. */
+  switch: (kit) => {
+    const g = new THREE.Group();
+    part(rbox(0.05, 0.08, 0.008, 0.003), kit.get(0xf2efe6, { roughness: 0.5 }), 0, 0.68, 0.004, g);
+    part(box(0.012, 0.024, 0.01), kit.get(0xd9d5c8, { roughness: 0.5 }), 0, 0.684, 0.009, g);
+    return g;
+  },
+
+  /** A wall socket down by the skirting. */
+  outlet: (kit) => {
+    const g = new THREE.Group();
+    // The wainscot stands a few millimetres proud of the wall; this has to clear it.
+    part(rbox(0.05, 0.075, 0.016, 0.003), kit.get(0xf2efe6, { roughness: 0.5 }), 0, 0.2, 0.008, g);
+    const hole = kit.get(0x2b2b2b, { roughness: 0.8 });
+    part(box(0.02, 0.014, 0.004), hole, 0, 0.214, 0.017, g);
+    part(box(0.02, 0.014, 0.004), hole, 0, 0.186, 0.017, g);
+    return g;
+  },
+
+  /** An air grille up by the ceiling. */
+  vent: (kit) => {
+    const g = new THREE.Group();
+    const steel = kit.get(0xb9c0c6, { roughness: 0.45, metalness: 0.5 });
+    part(rbox(0.5, 0.2, 0.012, 0.004), steel, 0, 1.4, 0.006, g);
+    const slat = kit.get(0x5f666c, { roughness: 0.6, metalness: 0.4 });
+    for (let i = 0; i < 5; i++) part(box(0.44, 0.012, 0.01), slat, 0, 1.335 + i * 0.033, 0.012, g);
+    return g;
+  },
+
+  /** A fire alarm pull station. */
+  alarm: (kit) => {
+    const g = new THREE.Group();
+    const red = kit.get(0xc62828, { roughness: 0.45 });
+    part(rbox(0.075, 0.105, 0.03, 0.006), red, 0, 0.72, 0.015, g);
+    part(box(0.05, 0.016, 0.012), kit.get(0xf5f5f5, { roughness: 0.4 }), 0, 0.705, 0.034, g);
+    // The sounder above it.
+    part(rbox(0.09, 0.09, 0.035, 0.008), red, 0, 1.32, 0.0175, g);
+    const horn = part(
+      cyl(0.028, 0.034, 0.012, 12),
+      kit.get(0xeeeeee, { roughness: 0.4 }),
+      0,
+      1.32,
+      0.04,
+    );
+    horn.rotation.x = Math.PI / 2;
+    g.add(horn);
+    return g;
+  },
+
+  /** A fire extinguisher on its bracket. */
+  extinguisher: (kit) => {
+    const g = new THREE.Group();
+    const { chrome, rubber } = metals(kit);
+    const red = kit.get(0xd32f2f, { roughness: 0.35, flat: false });
+    part(
+      rbox(0.1, 0.05, 0.02, 0.004),
+      kit.get(0x8d9399, { roughness: 0.5, metalness: 0.5 }),
+      0,
+      0.62,
+      0.01,
+      g,
+    );
+    part(cyl(0.045, 0.045, 0.22, 12), red, 0, 0.5, 0.065, g);
+    part(cyl(0.02, 0.045, 0.04, 12), red, 0, 0.63, 0.065, g);
+    part(cyl(0.014, 0.014, 0.03, 8), chrome, 0, 0.665, 0.065, g);
+    part(box(0.05, 0.012, 0.016), rubber, 0.012, 0.685, 0.065, g);
+    const hose = part(cyl(0.008, 0.008, 0.14, 6), rubber, 0.05, 0.6, 0.065);
+    hose.rotation.z = 0.25;
+    g.add(hose);
+    part(box(0.06, 0.07, 0.002), kit.get(0xf5f5f5, { roughness: 0.6 }), 0, 0.5, 0.1105, g);
+    return g;
+  },
+
+  /** A row of coat hooks, with a coat or a bag on some. */
+  hooks: (kit, v) => {
+    const g = new THREE.Group();
+    part(rbox(0.9, 0.05, 0.015, 0.005), kit.get(0x8d6240, { roughness: 0.7 }), 0, 0.82, 0.0075, g);
+    const { steel } = metals(kit);
+    const coats = [0x1e88e5, 0xe53935, 0xfdd835, 0x43a047, 0x8e24aa];
+    for (let i = 0; i < 5; i++) {
+      const x = -0.36 + i * 0.18;
+      part(box(0.012, 0.012, 0.04), steel, x, 0.82, 0.03, g);
+      // Every other hook or so has something on it.
+      if ((Math.floor(v * 97) + i * 3) % 5 < 2) continue;
+      const coat = part(
+        rbox(0.13, 0.26, 0.05, 0.02),
+        kit.get(pick(coats, v, i), { roughness: 0.95 }),
+        x,
+        0.68,
+        0.04,
+        g,
+      );
+      coat.rotation.z = ((i * 37) % 5) * 0.02 - 0.04;
+    }
     return g;
   },
 

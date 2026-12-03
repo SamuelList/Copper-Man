@@ -1,3 +1,4 @@
+import { BALANCE } from '@core/content/balance';
 import { PROPS } from '@core/content/props';
 import { roomAt, tileAt } from '@core/level/asciiLevel';
 import { mountSide } from '@core/level/footprint';
@@ -211,13 +212,17 @@ export class WallCutaway {
   }
 }
 
-/** Something to hide when none of the tiles in its rectangle can be seen. */
-interface Cullable {
-  object: THREE.Object3D;
+/** A rectangle of tiles, both corners included. */
+interface TileSpan {
   col0: number;
   row0: number;
   col1: number;
   row1: number;
+}
+
+/** Something to hide when none of the tiles in its rectangle can be seen. */
+interface Cullable extends TileSpan {
+  object: THREE.Object3D;
 }
 
 export interface DoorView {
@@ -377,12 +382,13 @@ export function buildWorld(
   dressGrounds(level, kit, statics);
   // One batch per room (long hallways and the grounds in 12-tile stretches), so first person
   // can skip whole rooms it can't see into.
-  const batches = batchStatic(statics, kit, (x, z) => {
+  const stretchOf = (x: number, z: number) => {
     const room = roomAt(level, Math.floor(x), Math.floor(z));
     if (!room || room.kind === 'exterior') return `${Math.floor(x / 12)},${Math.floor(z / 12)}`;
     const { col, row } = room.rect;
     return `${room.id}:${Math.floor((x - col) / 12)},${Math.floor((z - row) / 12)}`;
-  });
+  };
+  const batches = batchStatic(statics, kit, stretchOf);
   scene.add(batches);
   /** Scenery that can be skipped when its tiles are out of sight. */
   const cullable: Cullable[] = [];
@@ -416,11 +422,38 @@ export function buildWorld(
       return { id: d.id, root, leaf, open: d.locked ? 0 : 1 };
     });
 
-  for (const hung of hangDecor(level, walls, kit, scene)) {
+  const decor = hangDecor(level, walls, kit, scene);
+  for (const { object, col, row } of decor.hung) {
     // Seen from the tile it faces.
-    const { object, col, row } = hung;
     cullable.push({ object, col0: col, row0: row, col1: col, row1: row });
   }
+  // What only someone standing in the room would see (the walls whose backs the diorama shows,
+  // and the small things: switches, sockets, grilles) is drawn in first person alone, a batch
+  // to each stretch of a room.
+  const indoors = new THREE.Group();
+  indoors.name = 'indoor-decor';
+  indoors.visible = false;
+  const stretches = new Map<string, { pieces: THREE.Object3D[]; tiles: TileSpan }>();
+  for (const { object, col, row } of decor.inside) {
+    const key = stretchOf(col + 0.5, row + 0.5);
+    const stretch = stretches.get(key) ?? {
+      pieces: [],
+      tiles: { col0: col, row0: row, col1: col, row1: row },
+    };
+    stretches.set(key, stretch);
+    stretch.pieces.push(object);
+    const t = stretch.tiles;
+    t.col0 = Math.min(t.col0, col);
+    t.row0 = Math.min(t.row0, row);
+    t.col1 = Math.max(t.col1, col);
+    t.row1 = Math.max(t.row1, row);
+  }
+  for (const { pieces, tiles } of stretches.values()) {
+    const batch = batchStatic(pieces, kit, Infinity);
+    indoors.add(batch);
+    cullable.push({ object: batch, ...tiles });
+  }
+  scene.add(indoors);
   const exteriors = level.rooms.filter((r) => r.kind === 'exterior').map((r) => r.rect);
 
   // Only seen from inside (see setFirstPerson).
@@ -500,6 +533,7 @@ export function buildWorld(
     },
     setFirstPerson(on) {
       interior.visible = on;
+      indoors.visible = on;
       outdoors.group.visible = on;
       haze.density = on ? 0.011 : 0;
       kit.shading.uFogOn.value = on ? 0 : 1;
@@ -602,76 +636,147 @@ const walkable = (level: LevelDef, col: number, row: number) => {
 const inBounds = (level: LevelDef, col: number, row: number) =>
   col >= 0 && row >= 0 && col < level.cols && row < level.rows;
 
-/** Tall things against a wall that decor would clip into. */
-const TALL_WALL_ITEMS = new Set([
-  'lockers',
-  'shelf',
+/** Fixtures that stand or hang at chest height against their wall, where decor would clip. */
+const WALL_FILLING_FIXTURES = new Set([
   'air-line',
   'toilet',
   'mop-sink',
   'drinking-fountain',
+  'urinal',
+  'hand-dryer',
+  'electrical-panel',
+  'trophy-case',
+  'server-rack',
+  'cooler-coils',
+  'chiller',
 ]);
 
+/** A side of a wall tile, named for the way it looks. */
+type Face = 'south' | 'west' | 'north' | 'east';
+
 /**
- * Hang decor on the wall faces the camera can see (south and west faces): windows outside,
- * chalkboards and clocks in classrooms, notices and posters in halls, mirrors in restrooms.
+ * Where something hung on one face of a wall tile goes (the models face +z with their backs at
+ * z = 0), and the tile it then looks into.
+ */
+const FACES: Record<Face, { x: number; z: number; turn: number; dc: number; dr: number }> = {
+  south: { x: 0.5, z: 1, turn: 0, dc: 0, dr: 1 },
+  north: { x: 0.5, z: 0, turn: Math.PI, dc: 0, dr: -1 },
+  west: { x: 0, z: 0.5, turn: -Math.PI / 2, dc: -1, dr: 0 },
+  east: { x: 1, z: 0.5, turn: Math.PI / 2, dc: 1, dr: 0 },
+};
+
+/** The face of a room's wall along each of its edges: the one that looks back into the room. */
+const INWARD: Record<Face, Face> = { north: 'south', south: 'north', east: 'west', west: 'east' };
+
+/** A piece of decor and the tile it's seen from. */
+interface Hung {
+  object: THREE.Object3D;
+  col: number;
+  row: number;
+}
+
+/**
+ * Hang decor on the walls: windows outside, chalkboards and clocks in classrooms, notices and
+ * posters in halls, a mirror over every sink.
+ *
+ * The diorama only ever shows a wall's south and west faces, so what hangs on those is `hung`:
+ * drawn in both views, and sinking with its wall when the wall is cut away. The other two
+ * faces, and the small things nobody could make out from above (switches, sockets, grilles,
+ * alarms), are `inside`: placed but not yet in the scene, for the first-person view to batch.
  */
 function hangDecor(
   level: LevelDef,
   walls: WallCutaway,
   kit: MaterialKit,
   scene: THREE.Scene,
-): { object: THREE.Object3D; col: number; row: number }[] {
-  /** Everything hung, with the tile each piece faces. */
-  const hung: { object: THREE.Object3D; col: number; row: number }[] = [];
+): { hung: Hung[]; inside: Hung[] } {
+  const hung: Hung[] = [];
+  const inside: Hung[] = [];
+  /** Tiles with something against the wall that decor would clip into. */
   const occupied = new Set<string>();
   for (const f of level.fixtures)
-    if (TALL_WALL_ITEMS.has(f.defId)) occupied.add(`${f.tile.col},${f.tile.row}`);
+    if (WALL_FILLING_FIXTURES.has(f.defId)) occupied.add(`${f.tile.col},${f.tile.row}`);
   for (const p of level.props)
-    if (TALL_WALL_ITEMS.has(p.defId)) occupied.add(`${p.tile.col},${p.tile.row}`);
+    if (PROPS.get(p.defId).height === 'tall') occupied.add(`${p.tile.col},${p.tile.row}`);
+  /** Faces that already have something on them. */
+  const taken = new Set<string>();
+  const isTaken = (col: number, row: number, face: Face) => taken.has(`${col},${row},${face}`);
 
-  /** Hang on the south face (`face` 'south') or west face of wall tile (col, row). */
-  const hang = (obj: THREE.Object3D, col: number, row: number, face: 'south' | 'west') => {
+  /**
+   * Hang on a face of wall tile (col, row), `shift` tiles to the right of its middle as you
+   * look at it. `indoors` keeps it for first person even on a face the diorama shows; `low`
+   * is down by the skirting, where it shares the wall with whatever else is on it.
+   */
+  const hang = (
+    obj: THREE.Object3D,
+    col: number,
+    row: number,
+    face: Face,
+    { shift = 0, indoors = false, low = false } = {},
+  ) => {
+    const { x, z, turn, dc, dr } = FACES[face];
     // Flat against the wall, so its shadow would be invisible: skip the shadow pass.
     obj.traverse((o) => (o.castShadow = false));
-    const baked = bake(obj, kit);
-    if (face === 'south') baked.position.set(col + 0.5, 0, row + 1);
-    else {
-      baked.position.set(col, 0, row + 0.5);
-      baked.rotation.y = -Math.PI / 2;
+    if (!low) taken.add(`${col},${row},${face}`);
+    const piece = indoors || face === 'north' || face === 'east' ? obj : bake(obj, kit);
+    piece.position.set(col + x + Math.cos(turn) * shift, 0, row + z - Math.sin(turn) * shift);
+    piece.rotation.y = turn;
+    const seenFrom = { object: piece, col: col + dc, row: row + dr };
+    if (piece === obj) {
+      inside.push(seenFrom);
+      return;
     }
-    walls.attach(col, row, baked);
-    scene.add(baked);
-    hung.push(
-      face === 'south'
-        ? { object: baked, col, row: row + 1 }
-        : { object: baked, col: col - 1, row },
-    );
+    walls.attach(col, row, piece);
+    scene.add(piece);
+    hung.push(seenFrom);
   };
 
-  // Windows on the outside of the building.
   const outside = (col: number, row: number) =>
     !inBounds(level, col, row) || roomAt(level, col, row)?.kind === 'exterior';
+  /** Is this wall tile part of a straight run (not a corner or a door jamb)? */
+  const runsAlong = (col: number, row: number, dc: number, dr: number) =>
+    tileAt(level, col - dc, row - dr) === 'wall' && tileAt(level, col + dc, row + dr) === 'wall';
+
+  // Windows on the outside of the building.
   for (let row = 0; row < level.rows; row++) {
     for (let col = 0; col < level.cols; col++) {
       if (tileAt(level, col, row) !== 'wall' || (col + row) % 2) continue;
       const southOut = outside(col, row + 1) && !outside(col, row - 1);
       const westOut = outside(col - 1, row) && !outside(col + 1, row);
-      const wallsBeside = (dc: number, dr: number) =>
-        tileAt(level, col - dc, row - dr) === 'wall' &&
-        tileAt(level, col + dc, row + dr) === 'wall';
-      if (southOut && wallsBeside(1, 0)) hang(DECOR.window!(kit, 0), col, row, 'south');
-      else if (westOut && wallsBeside(0, 1)) hang(DECOR.window!(kit, 0), col, row, 'west');
+      if (southOut && runsAlong(col, row, 1, 0)) hang(DECOR.window!(kit, 0), col, row, 'south');
+      else if (westOut && runsAlong(col, row, 0, 1)) hang(DECOR.window!(kit, 0), col, row, 'west');
     }
   }
 
+  // A mirror over every sink, on the wall the sink is plumbed into.
+  for (const f of level.fixtures) {
+    if (f.defId !== 'sink') continue;
+    const side = mountSide(level, f.tile.col, f.tile.row);
+    if (!side) continue;
+    const face = INWARD[side];
+    const { dc, dr } = FACES[face];
+    hang(DECOR.mirror!(kit, 0), f.tile.col - dc, f.tile.row - dr, face);
+  }
+
   for (const room of level.rooms) {
-    if (room.kind === 'exterior' || room.kind === 'closet') continue;
-    // Faces the camera sees from inside the room: the north wall's south face, the east wall's west face.
-    const north = facesAlong(level, room, 'north').filter(
-      ([c, r]) => !occupied.has(`${c},${r + 1}`),
-    );
-    const east = facesAlong(level, room, 'east').filter(([c, r]) => !occupied.has(`${c - 1},${r}`));
+    if (room.kind === 'exterior') continue;
+    /** Free faces along one of the room's walls, in order. */
+    const along = (edge: Face) =>
+      facesAlong(level, room, edge).filter(([c, r]) => {
+        const face = INWARD[edge];
+        const { dc, dr } = FACES[face];
+        return !occupied.has(`${c + dc},${r + dr}`) && !isTaken(c, r, face);
+      });
+    /** Every `step`th of those faces from the `first`, taking turns through `kinds`. */
+    const dress = (edge: Face, first: number, step: number, kinds: readonly string[]) => {
+      let n = 0;
+      along(edge).forEach(([c, r], i) => {
+        if (i < first || (i - first) % step) return;
+        hang(DECOR[kinds[n++ % kinds.length]!]!(kit, variantAt(c, r)), c, r, INWARD[edge]);
+      });
+    };
+    const north = along('north');
+    const east = along('east');
     const v = (c: number, r: number) => variantAt(c, r);
 
     switch (room.kind) {
@@ -686,6 +791,9 @@ function hangDecor(
           hang(DECOR.clock!(kit, 0), mid, room.rect.row - 1, 'south');
         }
         east.forEach(([c, r], i) => i % 4 === 1 && hang(DECOR.poster!(kit, v(c, r)), c, r, 'west'));
+        // The back of the room: coats, and the class's work pinned up.
+        dress('south', 1, 3, ['hooks', 'bulletin', 'poster']);
+        dress('west', 1, 3, ['poster', 'bulletin']);
         break;
       }
       case 'hallway': {
@@ -698,66 +806,160 @@ function hangDecor(
         east.forEach(([c, r], i) => {
           if (i % 4 === 2) hang(DECOR[cycle[((i / 4) % 3) | 0]!]!(kit, v(c, r)), c, r, 'west');
         });
+        dress('south', 2, 3, ['poster', 'bulletin', 'poster', 'clock']);
+        dress('west', 1, 4, ['bulletin', 'poster']);
         break;
       }
-      case 'restroom':
-        north.forEach(([c, r]) => hang(DECOR.mirror!(kit, 0), c, r, 'south'));
-        break;
       case 'lounge':
         north.forEach(([c, r], i) => {
           if (i % 3 === 1) hang(DECOR[i % 2 ? 'poster' : 'bulletin']!(kit, v(c, r)), c, r, 'south');
         });
+        dress('south', 1, 3, ['poster', 'bulletin']);
+        dress('west', 1, 4, ['clock', 'poster']);
         break;
       case 'boiler':
       case 'mechanical':
         north.forEach(([c, r], i) => i % 4 === 1 && hang(DECOR.warning!(kit, 0), c, r, 'south'));
+        dress('south', 2, 4, ['warning']);
+        dress('west', 1, 4, ['warning']);
         break;
       case 'office':
         north.forEach(([c, r], i) => {
           if (i === 3) hang(DECOR.portrait!(kit, 0), c, r, 'south');
           else if (i === 6) hang(DECOR.clock!(kit, 0), c, r, 'south');
         });
+        dress('south', 1, 3, ['bulletin', 'poster']);
+        dress('west', 1, 3, ['poster']);
         break;
       case 'library':
         north.forEach(([c, r], i) => i % 3 === 1 && hang(DECOR.poster!(kit, 0), c, r, 'south'));
         east.forEach(([c, r], i) => i % 3 === 1 && hang(DECOR.clock!(kit, 0), c, r, 'west'));
+        dress('south', 1, 3, ['poster', 'bulletin']);
+        dress('west', 1, 3, ['poster']);
         break;
       case 'lab':
         north.forEach(([c, r], i) => {
           if (i === 4) hang(DECOR.periodic!(kit, 0), c, r, 'south');
           else if (i % 5 === 1) hang(DECOR.poster!(kit, v(c, r)), c, r, 'south');
         });
+        dress('south', 1, 4, ['poster', 'warning', 'bulletin']);
+        dress('west', 1, 3, ['poster']);
         break;
       case 'gym':
         north.forEach(
           ([c, r], i) => i % 3 === 0 && hang(DECOR.banner!(kit, v(c, r)), c, r, 'south'),
         );
         east.forEach(([c, r], i) => i % 5 === 2 && hang(DECOR.clock!(kit, 0), c, r, 'west'));
+        dress('south', 1, 3, ['banner']);
+        dress('west', 2, 4, ['banner', 'poster']);
         break;
       case 'cafeteria':
         north.forEach(([c, r], i) => {
           if (i === 7) hang(DECOR.menu!(kit, 0), c, r, 'south');
           else if (i % 4 === 1) hang(DECOR.poster!(kit, v(c, r)), c, r, 'south');
         });
+        dress('south', 1, 4, ['poster', 'bulletin']);
+        dress('west', 1, 4, ['poster', 'clock']);
+        break;
+      case 'kitchen':
+        dress('south', 1, 4, ['warning', 'menu']);
+        dress('west', 1, 4, ['clock']);
         break;
     }
   }
-  return hung;
+
+  // The rest is for first person only.
+  const only = { indoors: true };
+  const plainFloor = (col: number, row: number) => tileAt(level, col, row) === 'floor';
+  const indoorRoom = (col: number, row: number) => {
+    const room = roomAt(level, col, row);
+    return room && room.kind !== 'exterior' ? room : null;
+  };
+
+  // A light switch by every door, on the latch side as you come in.
+  for (const door of level.doors) {
+    const { col, row } = door.tile;
+    const acrossWall = runsAlong(col, row, 1, 0);
+    const sides: [number, number, Face][] = acrossWall
+      ? [
+          [col + 1, row, 'south'],
+          [col - 1, row, 'north'],
+        ]
+      : [
+          [col, row - 1, 'east'],
+          [col, row + 1, 'west'],
+        ];
+    for (const [c, r, face] of sides) {
+      const { dc, dr } = FACES[face];
+      if (tileAt(level, c, r) !== 'wall' || !plainFloor(c + dc, r + dr)) continue;
+      if (!indoorRoom(c + dc, r + dr) || isTaken(c, r, face)) continue;
+      // Toward the door frame: on each of these faces the door is to the left of the wall tile.
+      hang(DECOR.switch!(kit, 0), c, r, face, { ...only, shift: -0.34 });
+    }
+  }
+
+  // Daylight in the rooms that have an outside wall (and the light to show for it).
+  const edges: Face[] = ['north', 'east', 'south', 'west'];
+  for (const room of level.rooms) {
+    const light = room.light ?? BALANCE.light.byRoomKind[room.kind];
+    if (room.kind === 'exterior' || room.kind === 'restroom' || room.kind === 'closet') continue;
+    if (light < 0.6) continue;
+    for (const edge of edges) {
+      const face = INWARD[edge];
+      const { dc, dr } = FACES[face];
+      for (const [c, r] of facesAlong(level, room, edge)) {
+        if ((c + r) % 2 || !outside(c - dc, r - dr) || !runsAlong(c, r, dr, dc)) continue;
+        if (occupied.has(`${c + dc},${r + dr}`) || isTaken(c, r, face)) continue;
+        hang(DECOR.daylight!(kit, 0), c, r, face, only);
+      }
+    }
+  }
+
+  // Grilles, sockets, alarms and extinguishers, spaced around each room.
+  for (const room of level.rooms) {
+    if (room.kind === 'exterior') continue;
+    let n = Math.floor(variantAt(room.rect.col, room.rect.row) * 5);
+    const busy = room.kind === 'hallway' || room.kind === 'cafeteria' || room.kind === 'gym';
+    const risky = room.kind === 'lab' || room.kind === 'kitchen' || room.kind === 'boiler';
+    let extinguisher = risky || room.kind === 'mechanical';
+    for (const edge of edges) {
+      const face = INWARD[edge];
+      const { dc, dr } = FACES[face];
+      for (const [c, r] of facesAlong(level, room, edge)) {
+        n++;
+        if (occupied.has(`${c + dc},${r + dr}`)) continue;
+        const open = plainFloor(c + dc, r + dr);
+        if (n % 5 === 2 && open)
+          hang(DECOR.outlet!(kit, 0), c, r, face, { ...only, low: true, shift: 0.3 });
+        if (isTaken(c, r, face)) continue;
+        if (extinguisher && open && n % 3 === 0) {
+          hang(DECOR.extinguisher!(kit, 0), c, r, face, only);
+          extinguisher = false;
+        } else if (busy && open && n % 14 === 6) hang(DECOR.alarm!(kit, 0), c, r, face, only);
+        else if (busy && open && n % 14 === 12) hang(DECOR.extinguisher!(kit, 0), c, r, face, only);
+        else if (n % 7 === 4) hang(DECOR.vent!(kit, 0), c, r, face, only);
+      }
+    }
+  }
+  return { hung, inside };
 }
 
-/** Wall tiles along a room's north or east edge whose face looks into the room. */
-function facesAlong(level: LevelDef, room: RoomDef, edge: 'north' | 'east'): [number, number][] {
+/** Wall tiles along one edge of a room whose inward face has floor in front of it. */
+function facesAlong(level: LevelDef, room: RoomDef, edge: Face): [number, number][] {
   const { col, row, w, h } = room.rect;
   const out: [number, number][] = [];
-  if (edge === 'north') {
-    for (let c = col; c < col + w; c++) {
-      if (tileAt(level, c, row - 1) === 'wall' && walkable(level, c, row)) out.push([c, row - 1]);
-    }
-  } else {
-    for (let r = row; r < row + h; r++) {
-      if (tileAt(level, col + w, r) === 'wall' && walkable(level, col + w - 1, r))
-        out.push([col + w, r]);
-    }
+  const across = edge === 'north' || edge === 'south';
+  // The wall line, and the line of floor just inside it.
+  const wall =
+    edge === 'north' ? row - 1 : edge === 'south' ? row + h : edge === 'west' ? col - 1 : col + w;
+  const floor =
+    edge === 'north' ? row : edge === 'south' ? row + h - 1 : edge === 'west' ? col : col + w - 1;
+  const from = across ? col : row;
+  const count = across ? w : h;
+  for (let i = from; i < from + count; i++) {
+    const [wc, wr] = across ? [i, wall] : [wall, i];
+    const [fc, fr] = across ? [i, floor] : [floor, i];
+    if (tileAt(level, wc, wr) === 'wall' && walkable(level, fc, fr)) out.push([wc, wr]);
   }
   return out;
 }
