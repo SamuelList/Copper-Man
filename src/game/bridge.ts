@@ -45,7 +45,10 @@ export function connectSession(
 ): SessionBridge {
   const store = useShiftStore.getState();
   store.reset();
-  const controller = { clockOut: () => session.clockOut() };
+  const controller = {
+    clockOut: () => session.clockOut(),
+    floorPlan: () => session.floorPlan(),
+  };
   store.setController(controller);
 
   let lastPublish = -Infinity;

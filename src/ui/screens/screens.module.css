@@ -254,6 +254,13 @@
   flex-shrink: 0;
 }
 
+.pauseHelp {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
 .statsGrid {
   display: grid;
   grid-template-columns: 1fr auto;

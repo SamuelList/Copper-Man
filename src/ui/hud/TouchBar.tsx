@@ -14,7 +14,7 @@ import {
   useShiftClock,
   useStatus,
 } from './hooks';
-import { PauseButton, ViewButton, XpCounter } from './widgets';
+import { MapButton, PauseButton, ViewButton, XpCounter } from './widgets';
 import styles from './touchBar.module.css';
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
@@ -41,7 +41,9 @@ function ShiftChip() {
       >
         {clock(timeLeft)}
       </span>
-      <span className={styles.room}>{roomName}</span>
+      <span className={styles.room} data-testid="room">
+        {roomName}
+      </span>
     </div>
   );
 }
@@ -142,7 +144,10 @@ function StatusChip() {
   );
 }
 
-/** Phone HUD: one slim row of glass chips across the top (two rows in portrait). */
+/**
+ * Phone HUD: a slim row of glass chips across the top (two rows in portrait), and under it what
+ * to do next beside where you are, which is also the way to the map.
+ */
 export function TouchBar() {
   const ready = useShiftStore((s) => s.snapshot !== null);
   if (!ready) return null;
@@ -154,7 +159,10 @@ export function TouchBar() {
       <StatusChip />
       <ViewButton />
       <PauseButton />
-      <GoalChip className={styles.goal} />
+      <div className={styles.under}>
+        <GoalChip />
+        <MapButton className={styles.map} label="Map" />
+      </div>
     </div>
   );
 }

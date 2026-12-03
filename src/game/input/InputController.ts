@@ -41,14 +41,15 @@ const STICK_FULL = 0.55;
 /**
  * Turns the keyboard and the on-screen touch controls into world-space `PlayerInput`. Movement is
  * relative to the view (rotated into the camera's frame). Held actions are polled; one-shot
- * actions (ability, gadgets, pause, switching view) are queued on keydown or tap so a quick
- * press is never lost between frames.
+ * actions (ability, gadgets, pause, the map, switching view) are queued on keydown or tap so a
+ * quick press is never lost between frames.
  */
 export class InputController {
   private readonly held = new Set<string>();
   private abilityQueued = false;
   private pauseQueued = false;
   private viewQueued = false;
+  private mapQueued = false;
   private useQueued: string | null = null;
 
   constructor(private readonly target: Window = window) {
@@ -67,6 +68,12 @@ export class InputController {
     const onControl = el && ['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
     if (e.code === 'Escape') {
       if (!e.repeat) this.pauseQueued = true;
+      return;
+    }
+    // The map's own buttons have the keyboard while it's open, and M still puts it away.
+    // (Not with Cmd or Ctrl held: those belong to the browser, and Cmd+M puts the window away.)
+    if (e.code === 'KeyM' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!e.repeat) this.mapQueued = true;
       return;
     }
     if (onControl) return;
@@ -143,6 +150,13 @@ export class InputController {
   viewPressed(): boolean {
     const pressed = this.viewQueued;
     this.viewQueued = false;
+    return pressed;
+  }
+
+  /** True once per press of the map key (M). */
+  mapPressed(): boolean {
+    const pressed = this.mapQueued;
+    this.mapQueued = false;
     return pressed;
   }
 

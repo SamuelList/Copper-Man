@@ -13,7 +13,7 @@
   grid-template-columns: auto auto 1fr auto auto auto;
   grid-template-areas:
     'shift bag detect status view pause'
-    'goal goal goal . . .';
+    'under under under under under under';
   align-items: center;
   gap: 6px;
   pointer-events: none;
@@ -216,11 +216,70 @@
   font-size: 11px;
 }
 
-/* ---- What to do next (the guide), on a row of its own under the rest ---- */
+/* ---- Under the rest: what to do next (the guide), and the way to the map ---- */
 
-.goal {
-  grid-area: goal;
+.under {
+  grid-area: under;
   justify-self: start;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/*
+ * A chip to look at, inside a 44px-tall strip to hit (the margins pull the strip back in, so it
+ * takes no more room than the chip). It keeps its size: if the row is short, the guide's words
+ * are what's cut.
+ */
+.map {
+  position: relative;
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  margin: -7px 0;
+  padding: 0 12px 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.map::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  border-radius: 999px;
+  background: rgb(10 12 16 / 0.68);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+}
+
+.map > * {
+  position: relative;
+}
+
+.map svg {
+  flex: none;
+  color: var(--copper-bright);
+}
+
+.map:active::before {
+  background: rgb(40 44 54 / 0.8);
+}
+
+.map:disabled {
+  opacity: 0.5;
 }
 
 /* ---- Switch view, pause ---- */
@@ -269,7 +328,7 @@
     grid-template-areas:
       'shift shift status view pause'
       'bag detect detect detect detect'
-      'goal goal goal goal goal';
+      'under under under under under';
   }
 
   .detect {

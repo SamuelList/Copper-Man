@@ -4,7 +4,8 @@ import { useAppStore } from '@state/appStore';
 import { useCareerStore } from '@state/careerStore';
 import { useState, type CSSProperties } from 'react';
 import { Button, StatBar } from '../components';
-import { css } from '../format';
+import { Confirm } from '../components/Confirm';
+import { css, money } from '../format';
 import styles from './screens.module.css';
 
 const TRADE_LABEL = { plumbing: 'Plumber', hvac: 'HVAC tech' } as const;
@@ -31,13 +32,23 @@ function doubleTaps(withinMs: number) {
 export function CharacterSelectScreen() {
   const [selected, setSelected] = useState<string>(CHARACTERS.all[0]!.id);
   const startCareer = useCareerStore((s) => s.startCareer);
+  const career = useCareerStore();
   const { go, startShift } = useAppStore();
   const chosen = CHARACTERS.get(selected);
   const [tappedTwice] = useState(() => doubleTaps(DOUBLE_TAP_MS));
+  /** A career in progress is replaced by a new hire: that's asked about first. */
+  const replacing = career.active && !career.fired;
+  const [asking, setAsking] = useState(false);
 
-  const hire = (id: string) => {
+  const start = (id: string) => {
     startCareer(id);
     startShift();
+  };
+
+  const hire = (id: string) => {
+    if (!replacing) return start(id);
+    setSelected(id);
+    setAsking(true);
   };
 
   /**
@@ -46,7 +57,10 @@ export function CharacterSelectScreen() {
    */
   const pick = (id: string, byPointer: boolean) => {
     if (byPointer && tappedTwice(id)) hire(id);
-    else setSelected(id);
+    else {
+      setSelected(id);
+      setAsking(false);
+    }
   };
 
   return (
@@ -104,12 +118,24 @@ export function CharacterSelectScreen() {
         })}
       </div>
       <div className={styles.stickyActions}>
-        <Button variant="ghost" onClick={() => go('title')}>
-          Back
-        </Button>
-        <Button variant="primary" onClick={() => hire(selected)} className={styles.clockIn}>
-          Hire {chosen.name} &amp; clock in
-        </Button>
+        {asking ? (
+          <Confirm
+            question={`Start over with ${chosen.name}? Your career so far (day ${career.day}, level ${career.level}, ${money(career.cash)}) is gone for good.`}
+            yes="Start over"
+            no="Keep my career"
+            onYes={() => start(selected)}
+            onNo={() => setAsking(false)}
+          />
+        ) : (
+          <>
+            <Button variant="ghost" onClick={() => go('title')}>
+              Back
+            </Button>
+            <Button variant="primary" onClick={() => hire(selected)} className={styles.clockIn}>
+              Hire {chosen.name} &amp; clock in
+            </Button>
+          </>
+        )}
       </div>
     </main>
   );

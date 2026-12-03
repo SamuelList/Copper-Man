@@ -131,6 +131,34 @@ test('a full day: hire, sneak, sprint, sell, clock out, shop, next day', async (
   await page.getByRole('button', { name: 'Resume' }).click();
   await expect(page.getByRole('dialog', { name: 'Paused' })).toBeHidden();
 
+  // The map (M): the school as far as it's been seen, over a game that waits.
+  const map = page.getByRole('dialog', { name: 'Map' });
+  const elapsed = () => page.evaluate(() => (window as DebugWindow).__copper!.session.elapsed);
+  await page.keyboard.press('m');
+  await expect(map).toBeVisible();
+  await expect(page.getByTestId('map-where')).toContainText(/You're in .+ · \d+% explored/);
+  const inked = await page.getByTestId('map').evaluate((el) => {
+    const canvas = el as HTMLCanvasElement;
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    let drawn = 0;
+    for (let i = 3; i < data.length; i += 4) if (data[i]! > 0) drawn++;
+    return drawn / (data.length / 4);
+  });
+  expect(inked).toBeGreaterThan(0.1);
+  const stoppedAt = await elapsed();
+  await testInfo.attach('map', { body: await page.screenshot(), contentType: 'image/png' });
+  expect(await elapsed()).toBe(stoppedAt);
+  await page.keyboard.press('m');
+  await expect(map).toBeHidden();
+  await expect.poll(elapsed).toBeGreaterThan(stoppedAt);
+  // The room's name under the clock opens it too, and its Menu button leads to the pause menu.
+  await page.getByTestId('map-button').click();
+  await expect(map).toBeVisible();
+  await map.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.getByRole('dialog', { name: 'Paused' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Paused' })).toBeHidden();
+
   // The browser takes the graphics context away (a phone does, from a page left in the
   // background). The same shift carries on in a new canvas, paused where it stopped.
   const lostAt = await page.evaluate(() => {
@@ -228,6 +256,13 @@ test('a full day: hire, sneak, sprint, sell, clock out, shop, next day', async (
   await page.keyboard.press('Escape');
   const banner = page.waitForSelector('[data-testid="end-banner"]:has-text("CLOCKED OUT")');
   await page.getByRole('button', { name: 'Clock out early' }).click();
+  // It asks first: nothing's in the bag (it was just sold), so there's nothing to warn about.
+  const leaving = page.getByRole('alertdialog');
+  await expect(leaving).toContainText('Clock out now? The shift ends here.');
+  await leaving.getByRole('button', { name: 'Keep working' }).click();
+  await expect(leaving).toBeHidden();
+  await page.getByRole('button', { name: 'Clock out early' }).click();
+  await leaving.getByRole('button', { name: 'Clock out' }).click();
   await banner;
   await expect(page.getByRole('heading', { name: 'Day 1 complete' })).toBeVisible({
     timeout: 10_000,

@@ -1,0 +1,264 @@
+/*
+ * The map, over the paused game. Stacked on most screens (title, map, legend, buttons); on a
+ * phone held sideways there's no height to spare, so everything but the map moves to a column
+ * beside it.
+ */
+
+.map {
+  /* Clear of a phone's sensor housing and home indicator, whichever edge they're on. */
+  --clear-x: max(var(--safe-left), var(--safe-right));
+  --clear-y: max(var(--safe-top), var(--safe-bottom));
+  width: min(1100px, calc(100% - 1rem - 2 * var(--clear-x)));
+  max-height: calc(100% - 1rem - 2 * var(--clear-y));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'head' 'view' 'legend' 'buttons';
+  gap: 0.6rem;
+  padding: 0.9rem;
+}
+
+.head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.1rem 1rem;
+}
+
+.head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+}
+
+.where {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.where strong {
+  color: var(--text);
+}
+
+/* The window the map is seen through. It scrolls when the map is the bigger of the two. */
+.viewport {
+  grid-area: view;
+  min-height: 0;
+  aspect-ratio: var(--cols) / var(--rows);
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-sunken);
+}
+
+/* (Auto margins centre it while it fits, and let go when it doesn't, so no edge is cut off.) */
+.sheet {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
+
+.sheet canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A ring that keeps spreading from where you stand: the first thing to find on a map. */
+.you {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.you::after {
+  content: '';
+  position: absolute;
+  left: -15px;
+  top: -15px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  opacity: 0;
+  animation: ping 1.7s ease-out infinite;
+}
+
+@keyframes ping {
+  from {
+    transform: scale(0.3);
+    opacity: 0.9;
+  }
+
+  to {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .you::after {
+    animation: none;
+    opacity: 0.55;
+  }
+}
+
+.legend {
+  grid-area: legend;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem 0.9rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+/* The marks, as the map draws them (see drawPlan). */
+.key {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+
+.key[data-key='you'] {
+  width: 0;
+  height: 0;
+  border-radius: 0;
+  border: 6px solid transparent;
+  border-left: 11px solid #fff;
+  border-right-width: 0;
+}
+
+.key[data-key='van'] {
+  border-radius: 3px;
+  background: #43a551;
+}
+
+.key[data-key='ready'] {
+  background: #f0a04b;
+}
+
+.key[data-key='spent'] {
+  border: 2px solid #6f7887;
+}
+
+.key[data-key='beyond'] {
+  border: 2px solid #f0a04b;
+}
+
+.key[data-key='locked'],
+.key[data-key='security'] {
+  width: 14px;
+  height: 6px;
+  border-radius: 1px;
+  background: #ffb74d;
+}
+
+.key[data-key='security'] {
+  background: #ef5350;
+}
+
+.key[data-key='coworker'] {
+  background: #b39ddb;
+}
+
+.key[data-key='route'] {
+  width: 16px;
+  height: 0;
+  border-radius: 0;
+  border-top: 3px dotted #f0a04b;
+}
+
+.buttons {
+  grid-area: buttons;
+  display: flex;
+  gap: 0.6rem;
+}
+
+.buttons > * {
+  flex: 1;
+}
+
+/* A phone held upright: the map takes all the height there is, and scrolls sideways. */
+@media (max-width: 560px) {
+  .map {
+    height: calc(100% - 1rem - 2 * var(--clear-y));
+    padding: 0.75rem;
+  }
+
+  .viewport {
+    aspect-ratio: auto;
+  }
+}
+
+/* A phone held sideways: the map on one side, everything else in a column on the other. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .map {
+    height: calc(100% - 0.75rem - 2 * var(--clear-y));
+    max-height: none;
+    grid-template-columns: minmax(0, 1fr) 9.5rem;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'view head'
+      'view legend'
+      'view buttons';
+    padding: 0.6rem;
+  }
+
+  .viewport {
+    aspect-ratio: auto;
+  }
+
+  .head {
+    display: block;
+  }
+
+  .head h2 {
+    font-size: 1.15rem;
+  }
+
+  .where {
+    font-size: 0.8rem;
+  }
+
+  .where span {
+    display: block;
+  }
+
+  .legend {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 0.2rem;
+    overflow-y: auto;
+  }
+
+  /* Side by side, so the legend keeps the height. */
+  .buttons {
+    gap: 0.4rem;
+  }
+
+  .buttons > * {
+    padding-left: 0.3rem;
+    padding-right: 0.3rem;
+  }
+}

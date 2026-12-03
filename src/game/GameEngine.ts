@@ -820,6 +820,7 @@ export class GameEngine {
     // is pressed, until another takes over.
     const pausePressed = this.input.pausePressed();
     if (pausePressed && running && !this.lost) store.togglePause();
+    if (this.input.mapPressed() && running && !this.lost) store.toggleMap();
     if (this.input.viewPressed() && running) useSettings.getState().toggleView();
     const paused = useShiftStore.getState().paused || this.lost;
     const firstPerson = this.mode === 'fps';

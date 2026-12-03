@@ -95,6 +95,57 @@ export function ViewButton({ showKey = false }: { showKey?: boolean }) {
   );
 }
 
+function MapIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M1.5 3.5 6 2l4 1.5L14.5 2v10.5L10 14l-4-1.5-4.5 1.5ZM6 2v10.5M10 3.5V14" />
+    </svg>
+  );
+}
+
+/**
+ * The way to the map of what you've explored (`M` on a keyboard). The game pauses while you
+ * look. It reads as the room you're in unless it's given something else to say.
+ */
+export function MapButton({
+  className,
+  label,
+  showKey = false,
+}: {
+  className?: string;
+  label?: string;
+  showKey?: boolean;
+}) {
+  const roomName = useShiftStore((s) => s.snapshot?.roomName ?? '');
+  const running = useShiftStore((s) => s.snapshot?.status === 'running');
+  const toggleMap = useShiftStore((s) => s.toggleMap);
+  return (
+    <button
+      type="button"
+      className={className}
+      data-action="map"
+      onClick={toggleMap}
+      disabled={!running}
+      aria-label={`Map (you're in ${roomName})`}
+      title={showKey ? 'Map (M)' : 'Map'}
+      data-testid="map-button"
+    >
+      <MapIcon />
+      <span>{label ?? roomName}</span>
+      {showKey && <Kbd>M</Kbd>}
+    </button>
+  );
+}
+
 /** First person: a dot in the middle of the screen that lights up on something you can use. */
 export function Crosshair() {
   const state = useShiftStore((s) => {

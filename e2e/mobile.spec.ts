@@ -258,6 +258,29 @@ test('plays a shift with touch controls on a phone', async ({ page }, testInfo) 
   });
   await page.setViewportSize({ width: 844, height: 390 });
 
+  // The Map chip under the bar opens the map. It covers the game's own buttons, and the game waits.
+  await page.getByTestId('map-button').tap();
+  const map = page.getByRole('dialog', { name: 'Map' });
+  await expect(map).toBeVisible();
+  await expect(page.getByTestId('map-where')).toContainText(/You're in .+ · \d+% explored/);
+  const underneath = await page.getByTestId('map-button').evaluate((chip) => {
+    const box = chip.getBoundingClientRect();
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return top?.closest('[role="dialog"]') ? 'the map' : (top?.tagName ?? 'nothing');
+  });
+  expect(underneath).toBe('the map');
+  // Nothing of it hangs off the screen, and its buttons are big enough for a thumb.
+  const sheet = (await map.locator('> *').first().boundingBox())!;
+  expect(sheet.x).toBeGreaterThanOrEqual(0);
+  expect(sheet.y).toBeGreaterThanOrEqual(0);
+  expect(sheet.x + sheet.width).toBeLessThanOrEqual(844);
+  expect(sheet.y + sheet.height).toBeLessThanOrEqual(390);
+  const resume = map.getByRole('button', { name: 'Resume' });
+  expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await testInfo.attach('map', { body: await page.screenshot(), contentType: 'image/png' });
+  await resume.tap();
+  await expect(map).toBeHidden();
+
   // Pause button → settings (the buttons move under the other thumb) → clock out → summary → shop.
   await page.getByRole('button', { name: 'Pause' }).tap();
   await page.getByRole('button', { name: 'Settings' }).tap();
@@ -271,6 +294,15 @@ test('plays a shift with touch controls on a phone', async ({ page }, testInfo) 
   await expect(page.getByTestId('touch-controls')).toHaveAttribute('data-handed', 'right');
   await page.getByRole('button', { name: 'Back' }).tap();
   await page.getByRole('button', { name: 'Clock out early' }).tap();
+  // It asks first, and the way out of the question is as big as the way through.
+  const leaving = page.getByRole('alertdialog');
+  await expect(leaving).toContainText('Clock out now?');
+  for (const name of ['Keep working', 'Clock out']) {
+    const button = (await leaving.getByRole('button', { name, exact: true }).boundingBox())!;
+    expect(button.height).toBeGreaterThanOrEqual(44);
+  }
+  await testInfo.attach('leaving', { body: await page.screenshot(), contentType: 'image/png' });
+  await leaving.getByRole('button', { name: 'Clock out', exact: true }).tap();
   await expect(page.getByRole('heading', { name: 'Day 1 complete' })).toBeVisible({
     timeout: 10_000,
   });

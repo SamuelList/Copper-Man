@@ -48,6 +48,7 @@ import type {
 } from '../model/types';
 import { addToBag, bagFree, bagTotal, createBag, emptyBag } from '../systems/bag';
 import { saleValue } from '../systems/economy';
+import { buildFloorPlan, type FloorPlan } from '../systems/floorPlan';
 import { chooseGoal, nearestFrontier, routeLength } from '../systems/guidance';
 import { findPath } from '../systems/pathfinding';
 import { bossSpeedMult, escalationLevel } from '../systems/escalation';
@@ -488,6 +489,30 @@ export class ShiftSession {
       nearestFrontier(nav.cols, nav.rows, start, nav.passable, known, indoors) ??
       nearestFrontier(nav.cols, nav.rows, start, nav.passable, known);
     return edge && tileCenter(TILE_SIZE, edge.col, edge.row);
+  }
+
+  /**
+   * The school as the worker knows it, for a map: what they've seen of it, where they are and
+   * where the guide would send them (see systems/floorPlan).
+   */
+  floorPlan(): FloorPlan {
+    const { goal, route } = this.guidance();
+    return buildFloorPlan({
+      level: this.level,
+      tileSize: TILE_SIZE,
+      seen: (col, row) => this.explored.has(col, row),
+      explored: this.explored.fraction,
+      player: this.player,
+      fixtures: this.fixtures.map((f) => ({
+        tile: f.tile,
+        pos: f.pos,
+        state: f.rechargeLeft > 0 ? 'spent' : this.canScrap(f) ? 'ready' : 'beyond',
+      })),
+      doors: this.doors,
+      coworker: this.coworker.found ? null : this.coworker,
+      goal,
+      route,
+    });
   }
 
   /** Leave early. Unsold scrap is lost, earnings are kept. */

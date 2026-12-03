@@ -122,6 +122,59 @@ describe('CharacterSelectScreen', () => {
   });
 });
 
+describe('CharacterSelectScreen with a career in progress', () => {
+  const career = () => {
+    useCareerStore.getState().startCareer('dalton');
+    useCareerStore.setState({ day: 4, level: 2, cash: 120 });
+  };
+
+  it('asks before a new hire replaces it', () => {
+    career();
+    render(<CharacterSelectScreen />);
+    fireEvent.click(screen.getByRole('radio', { name: /Tomothy/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Hire Tomothy/ }));
+    const question = screen.getByRole('alertdialog');
+    expect(question).toHaveTextContent('Start over with Tomothy?');
+    expect(question).toHaveTextContent('day 4, level 2, $120');
+    expect(useCareerStore.getState()).toMatchObject({ characterId: 'dalton', day: 4 });
+    expect(useAppStore.getState().screen).toBe('title');
+
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep my career' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(useCareerStore.getState()).toMatchObject({ characterId: 'dalton', day: 4, cash: 120 });
+
+    fireEvent.click(screen.getByRole('button', { name: /Hire Tomothy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(useCareerStore.getState()).toMatchObject({ characterId: 'tomothy', day: 1, cash: 0 });
+    expect(useAppStore.getState().screen).toBe('shift');
+  });
+
+  it('asks after a double tap too, and drops the question if you pick someone else', () => {
+    const clock = vi.spyOn(performance, 'now');
+    career();
+    render(<CharacterSelectScreen />);
+    const dunkin = screen.getByRole('radio', { name: /Dunkin/ });
+    clock.mockReturnValue(1000);
+    fireEvent.click(dunkin, { detail: 1 });
+    clock.mockReturnValue(1200);
+    fireEvent.click(dunkin, { detail: 1 });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Start over with Dunkin?');
+    expect(useAppStore.getState().screen).toBe('title');
+    clock.mockReturnValue(5000);
+    fireEvent.click(screen.getByRole('radio', { name: /Tomothy/ }), { detail: 1 });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Hire Tomothy/ })).toBeInTheDocument();
+  });
+
+  it("doesn't ask once you've been fired: there's nothing left to lose", () => {
+    career();
+    useCareerStore.setState({ fired: true });
+    render(<CharacterSelectScreen />);
+    fireEvent.click(screen.getByRole('button', { name: /Hire Dalton/ }));
+    expect(useAppStore.getState().screen).toBe('shift');
+  });
+});
+
 describe('ShopScreen', () => {
   it('buys an affordable upgrade and locks the next tier until then', () => {
     useCareerStore.setState({ ...initialCareer(), active: true, characterId: 'dunkin', cash: 100 });
@@ -384,14 +437,19 @@ describe('Hud', () => {
     expect(screen.queryByTestId('goal')).not.toBeInTheDocument();
   });
 
-  it('gives the guide a row of its own on a phone, and moves messages down to make room', () => {
+  it('puts the guide and the way to the map in a row under the phone bar', () => {
     useInputMode.setState({ mode: 'touch' });
     render(<Hud />);
     act(() => useShiftStore.getState().setSnapshot(snapshot));
-    expect(screen.getByTestId('touch-bar')).toContainElement(screen.getByTestId('goal'));
-    expect(screen.getByTestId('hud')).toHaveAttribute('data-guided', 'true');
+    const bar = screen.getByTestId('touch-bar');
+    expect(bar).toContainElement(screen.getByTestId('goal'));
+    expect(bar).toContainElement(screen.getByTestId('map-button'));
+    expect(screen.getByTestId('map-button')).toHaveTextContent(/^Map$/);
+    // Where you are stays beside the clock.
+    expect(within(bar).getByTestId('room')).toHaveTextContent('Boiler Room');
     act(() => useSettings.getState().change({ guide: false }));
-    expect(screen.getByTestId('hud')).toHaveAttribute('data-guided', 'false');
+    expect(screen.queryByTestId('goal')).not.toBeInTheDocument();
+    expect(screen.getByTestId('map-button')).toBeInTheDocument();
     // The shift is over: nothing left to suggest.
     act(() => useSettings.getState().change({ guide: true }));
     act(() => useShiftStore.getState().setSnapshot({ ...snapshot, status: 'ended' }));

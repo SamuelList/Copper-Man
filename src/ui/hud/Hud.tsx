@@ -13,7 +13,6 @@ import {
   useBag,
   useDetection,
   useFirstPerson,
-  useGoal,
   useLight,
   useShiftClock,
   useStatus,
@@ -22,10 +21,10 @@ import {
 import styles from './hud.module.css';
 import { TouchBar } from './TouchBar';
 import { GadgetTray, TouchControls } from './TouchControls';
-import { Crosshair, LookHint, PauseButton, ViewButton, XpCounter } from './widgets';
+import { Crosshair, LookHint, PauseButton, MapButton, ViewButton, XpCounter } from './widgets';
 
 function TimerCard() {
-  const { timeLeft, day, roomName } = useShiftClock();
+  const { timeLeft, day } = useShiftClock();
   return (
     <div className={styles.card}>
       <div className={styles.label}>Day {day} · Shift</div>
@@ -37,9 +36,7 @@ function TimerCard() {
       >
         {clock(timeLeft)}
       </div>
-      <div className={styles.label} style={{ marginTop: 4 }}>
-        📍 {roomName}
-      </div>
+      <MapButton className={styles.place} showKey />
     </div>
   );
 }
@@ -347,18 +344,18 @@ function EndBanner() {
 export function Hud() {
   const touch = useTouch();
   const firstPerson = useFirstPerson();
-  const guided = useGoal() !== null;
   if (touch) {
     // Phones: a slim bar on top and thumb controls below, so the school gets the screen.
     return (
-      <div className={styles.hud} data-testid="hud" data-touch data-guided={guided}>
+      <div className={styles.hud} data-testid="hud" data-touch>
         {firstPerson && <Crosshair />}
+        {/* Under the bar: where the two meet on a short screen, the bar's buttons get the tap. */}
+        <TouchControls />
         <TouchBar />
         <Toasts />
         <div className={styles.bottomCenter}>
           <PromptCard />
         </div>
-        <TouchControls />
         <EndBanner />
       </div>
     );

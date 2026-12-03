@@ -76,6 +76,44 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Where you are, under the clock: a quiet button that opens the map. */
+.place {
+  pointer-events: auto;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  margin-top: 6px;
+  padding: 0.25rem 0.4rem;
+  border-radius: 7px;
+  border: 1px solid #ffffff1a;
+  background: #ffffff0d;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.place:hover:not(:disabled) {
+  border-color: var(--copper);
+}
+
+.place svg {
+  flex: none;
+  color: var(--copper-bright);
+}
+
+.place span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .timerLow {
   color: var(--bad);
   animation: pulse 0.8s ease-in-out infinite;
@@ -467,9 +505,9 @@
   text-shadow: none;
 }
 
-/* Toasts drop in under the top bar as small pills. */
+/* Toasts drop in under the top bar (and the row under it) as small pills. */
 .hud[data-touch] .toasts {
-  top: calc(max(6px, var(--safe-top)) + 38px);
+  top: calc(max(6px, var(--safe-top)) + 74px);
   right: auto;
   left: 50%;
   transform: translateX(-50%);
@@ -532,18 +570,9 @@
   margin-top: 4px;
 }
 
-/* The guide's chip has a row of its own under the bar: messages drop in below that. */
-.hud[data-touch][data-guided='true'] .toasts {
-  top: calc(max(6px, var(--safe-top)) + 74px);
-}
-
 /* Portrait: the thumbs take the bottom, so the prompt sits above them. */
 @media (max-width: 560px) {
   .hud[data-touch] .toasts {
-    top: calc(max(6px, var(--safe-top)) + 74px);
-  }
-
-  .hud[data-touch][data-guided='true'] .toasts {
     top: calc(max(6px, var(--safe-top)) + 110px);
   }
 

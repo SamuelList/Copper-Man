@@ -244,3 +244,32 @@
   font-size: 0.8rem;
   line-height: 1.3;
 }
+
+/* A question asked in place of the button that raised it (see Confirm). */
+.confirm {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  border: 1px solid #ef535066;
+  /* Solid, so it reads over whatever scrolls behind a sticky footer. */
+  background: linear-gradient(#ef535014, #ef535014), var(--bg-raised);
+  text-align: center;
+}
+
+.confirm p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.confirm > div {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.confirm > div > * {
+  flex: 1;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+}
