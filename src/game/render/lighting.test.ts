@@ -3,11 +3,16 @@ import { SCHOOL_LEVEL } from '@core/level/levels/school';
 import type { RoomDef } from '@core/level/types';
 import { testLevel } from '@core/test/helpers';
 import {
+  ceilingGlow,
   doorSpill,
+  FITTING_PEAK,
+  fittingGlow,
+  fittingRect,
   glowSources,
   lampLayout,
   poolFalloff,
   roomFill,
+  roomRects,
   shownLevel,
   tileFill,
 } from './lighting';
@@ -120,5 +125,95 @@ describe('lighting layout', () => {
     const closet = brightness(roomFill(level, ROOMS[1]!));
     expect(brightness(tileFill(level, 6, 2))).toBeCloseTo((hall + closet) / 2);
     expect(brightness(tileFill(level, 3, 2))).toBeCloseTo(hall);
+  });
+
+  it('sets panels into the ceiling grid: across a hallway, down the length of other rooms', () => {
+    const lamps = lampLayout(SCHOOL_LEVEL);
+    const rooms = new Map(SCHOOL_LEVEL.rooms.map((r) => [r.id, r]));
+    const onGrid = (v: number) => expect(v * 2).toBeCloseTo(Math.round(v * 2), 6);
+    let panels = 0;
+    for (const lamp of lamps) {
+      const room = rooms.get(lamp.roomId)!;
+      const rect = fittingRect(lamp, room);
+      const w = rect.x1 - rect.x0;
+      const h = rect.y1 - rect.y0;
+      // Wherever it's drawn, it's over its own pool of light.
+      expect(Math.abs((rect.x0 + rect.x1) / 2 - lamp.x)).toBeLessThanOrEqual(0.25 + 1e-9);
+      expect(Math.abs((rect.y0 + rect.y1) / 2 - lamp.y)).toBeLessThanOrEqual(0.25 + 1e-9);
+      if (lamp.fitting === 'bulb') {
+        expect(w).toBeLessThan(0.25);
+        expect(w).toBeCloseTo(h);
+        continue;
+      }
+      panels++;
+      for (const edge of [rect.x0, rect.y0, rect.x1, rect.y1]) onGrid(edge);
+      expect([w, h].sort()).toEqual([0.5, 1]);
+      const roomRunsEastWest = room.rect.w >= room.rect.h;
+      const panelRunsEastWest = w > h;
+      expect(panelRunsEastWest, room.id).toBe(
+        room.kind === 'hallway' ? !roomRunsEastWest : roomRunsEastWest,
+      );
+      // All of it over the room's own floor.
+      expect(rect.x0).toBeGreaterThanOrEqual(room.rect.col);
+      expect(rect.y0).toBeGreaterThanOrEqual(room.rect.row);
+      expect(rect.x1).toBeLessThanOrEqual(room.rect.col + room.rect.w);
+      expect(rect.y1).toBeLessThanOrEqual(room.rect.row + room.rect.h);
+    }
+    expect(panels).toBeGreaterThan(50);
+  });
+
+  it('makes fittings glow brighter than white, in the colour of their light', () => {
+    const [hall, closet] = ['hall', 'closet'].map((id) =>
+      lampLayout(level).find((l) => l.roomId === id)!,
+    );
+    const lit = fittingGlow(hall!, 1);
+    expect(Math.max(...lit)).toBeGreaterThan(4);
+    expect(Math.max(...lit)).toBeLessThanOrEqual(FITTING_PEAK);
+    expect(Math.max(...fittingGlow(hall!, 0.2))).toBeLessThan(Math.max(...lit));
+    // Same tint as the lamp's pool.
+    expect(lit[2] / lit[0]).toBeCloseTo(hall!.color[2] / hall!.color[0]);
+    // A bare bulb is fiercer than a panel in the same light, and never past the peak.
+    expect(Math.max(...fittingGlow(closet!, 0.5))).toBeGreaterThan(
+      Math.max(...fittingGlow(hall!, 0.5)),
+    );
+    expect(Math.max(...fittingGlow(closet!, 1))).toBeLessThanOrEqual(FITTING_PEAK);
+  });
+
+  it('draws the ceiling a polished floor reflects: lamps where they hang, black elsewhere', () => {
+    const res = 8;
+    const lamps = lampLayout(level);
+    const image = ceilingGlow(level, lamps, res);
+    expect([image.width, image.height, image.channels]).toEqual([11 * res, 5 * res, 1]);
+    const at = (x: number, y: number) =>
+      image.data[Math.floor(y * res) * image.width + Math.floor(x * res)]!;
+    const rooms = new Map(ROOMS.map((r) => [r.id, r]));
+    let expected = 0;
+    for (const lamp of lamps) {
+      const room = rooms.get(lamp.roomId)!;
+      const rect = fittingRect(lamp, room);
+      const glow = Math.max(...fittingGlow(lamp, lightAt(level, room.rect.col, room.rect.row)));
+      expect(at((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2)).toBeGreaterThan(20);
+      expected += (rect.x1 - rect.x0) * (rect.y1 - rect.y0) * (glow / FITTING_PEAK);
+    }
+    // Nothing shines in the walls, and a corner of the hall well away from its lamps is dark.
+    expect(at(0.5, 0.5)).toBe(0);
+    expect(at(6.5, 1.5)).toBe(0);
+    expect(at(1.1, 1.1)).toBe(0);
+    // All of the light is there, however the fittings fall across the texels.
+    const total = image.data.reduce((sum, v) => sum + v, 0) / 255 / (res * res);
+    expect(total).toBeCloseTo(expected, 1);
+  });
+
+  it('gives every tile the rectangle of its room, and walls and doorways none', () => {
+    const image = roomRects(level);
+    expect([image.width, image.height, image.channels]).toEqual([11, 5, 4]);
+    const at = (col: number, row: number) => [
+      ...image.data.slice((row * 11 + col) * 4).slice(0, 4),
+    ];
+    expect(at(3, 2)).toEqual([1, 1, 6, 4]);
+    expect(at(8, 3)).toEqual([7, 1, 10, 4]);
+    expect(at(0, 0)).toEqual([0, 0, 0, 0]);
+    // The doorway between them belongs to neither room.
+    expect(at(6, 2)).toEqual([0, 0, 0, 0]);
   });
 });

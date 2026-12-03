@@ -45,7 +45,7 @@ interface LampStyle {
 
 const STYLE: Record<RoomKind, LampStyle> = {
   exterior: { tint: [1, 1, 1], spacing: 0, spread: 0, fitting: 'none', pooled: 0 },
-  hallway: { tint: [1, 0.96, 0.88], spacing: 4.6, spread: 0.72, fitting: 'panel', pooled: 0.6 },
+  hallway: { tint: [1, 0.96, 0.88], spacing: 3.2, spread: 0.74, fitting: 'panel', pooled: 0.6 },
   classroom: { tint: [1, 0.95, 0.86], spacing: 3.3, spread: 0.9, fitting: 'panel', pooled: 0.5 },
   restroom: { tint: [0.9, 0.97, 1], spacing: 3.2, spread: 0.9, fitting: 'panel', pooled: 0.5 },
   closet: { tint: [1, 0.78, 0.52], spacing: 6, spread: 0.6, fitting: 'bulb', pooled: 0.6 },
@@ -192,6 +192,118 @@ export function tileFill(level: LevelDef, col: number, row: number): RGB {
 /** Ceiling lamps: an even grid in every lit room, brighter where core says the room is. */
 export const lampLayout = (level: LevelDef): Lamp[] =>
   level.rooms.flatMap((room) => roomLight(level, room).lamps);
+
+/** A rectangle of ceiling or floor, in tiles. */
+export interface PlanRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The ceiling's grid: two panels to a tile. */
+const CEILING_GRID = 0.5;
+/** A fluorescent panel fills two of the ceiling's squares. */
+const PANEL = { long: 1, short: 0.5 };
+/** Half the width of a bare bulb, as far as its reflection goes. */
+const BULB = 0.09;
+
+/**
+ * The lit face of a lamp's fitting. A panel takes the place of two ceiling panels, so it sits in
+ * the ceiling's grid (up to a quarter of a tile from where its pool is centred): across a
+ * hallway, where a row of them reads as rungs of light, and down the length of any other room.
+ */
+export function fittingRect(lamp: Lamp, room: RoomDef): PlanRect {
+  if (lamp.fitting === 'bulb')
+    return { x0: lamp.x - BULB, y0: lamp.y - BULB, x1: lamp.x + BULB, y1: lamp.y + BULB };
+  const lengthways = room.rect.w >= room.rect.h;
+  const alongX = room.kind === 'hallway' ? !lengthways : lengthways;
+  const w = alongX ? PANEL.long : PANEL.short;
+  const h = alongX ? PANEL.short : PANEL.long;
+  const snap = (v: number) => Math.round(v / CEILING_GRID) * CEILING_GRID;
+  const x0 = snap(lamp.x - w / 2);
+  const y0 = snap(lamp.y - h / 2);
+  return { x0, y0, x1: x0 + w, y1: y0 + h };
+}
+
+/** The brightest a fitting is drawn, as a multiple of white (see `fittingGlow`). */
+export const FITTING_PEAK = 8;
+
+/**
+ * How brightly a fitting itself shines: brighter than white, so it blooms, and brighter still
+ * in a brighter room. Bare bulbs are small and fierce.
+ */
+export function fittingGlow(lamp: Lamp, light: number): RGB {
+  const peak = Math.max(...lamp.color, 1e-6);
+  const level = Math.min(FITTING_PEAK, (2.2 + light * 4.4) * (lamp.fitting === 'bulb' ? 1.25 : 1));
+  return scale(lamp.color, level / peak);
+}
+
+/** A picture laid over the floor plan, a whole number of texels to the tile. */
+export interface PlanImage {
+  width: number;
+  height: number;
+  /** Bytes per texel. */
+  channels: number;
+  /** Row 0 at the north edge of the map. */
+  data: Uint8Array;
+}
+
+/**
+ * The ceiling as a polished floor sees it: black, with every fitting drawn where it hangs, as
+ * bright as its glow is a share of `FITTING_PEAK`. The floor looks its own reflection up in
+ * this, which is how a phone that can't afford to draw the room twice still gets its lights in
+ * the lino.
+ */
+export function ceilingGlow(level: LevelDef, lamps: readonly Lamp[], res: number): PlanImage {
+  const width = level.cols * res;
+  const height = level.rows * res;
+  const data = new Uint8Array(width * height);
+  const rooms = new Map(level.rooms.map((r) => [r.id, r]));
+  for (const lamp of lamps) {
+    const room = rooms.get(lamp.roomId);
+    if (!room) continue;
+    const rect = fittingRect(lamp, room);
+    const glow = Math.max(...fittingGlow(lamp, lightAt(level, room.rect.col, room.rect.row)));
+    const px0 = Math.max(0, Math.floor(rect.x0 * res));
+    const px1 = Math.min(width, Math.ceil(rect.x1 * res));
+    const py0 = Math.max(0, Math.floor(rect.y0 * res));
+    const py1 = Math.min(height, Math.ceil(rect.y1 * res));
+    for (let py = py0; py < py1; py++) {
+      // How much of this texel the fitting covers, so its edges stay put whatever the size.
+      const coverY = Math.min(py + 1, rect.y1 * res) - Math.max(py, rect.y0 * res);
+      for (let px = px0; px < px1; px++) {
+        const coverX = Math.min(px + 1, rect.x1 * res) - Math.max(px, rect.x0 * res);
+        const cover = Math.max(0, coverX) * Math.max(0, coverY);
+        const i = py * width + px;
+        data[i] = Math.min(255, Math.round(data[i]! + (glow / FITTING_PEAK) * cover * 255));
+      }
+    }
+  }
+  return { width, height, channels: 1, data };
+}
+
+/**
+ * For every tile, the room it's in as that room's rectangle (west, north, east and south edges,
+ * a byte each; all zero for a tile in no room). A reflection only shows a lamp it has a clear
+ * line to, and inside one room, or from one into the next where they meet with no wall between,
+ * the line is always clear.
+ */
+export function roomRects(level: LevelDef): PlanImage {
+  const data = new Uint8Array(level.cols * level.rows * 4);
+  for (let row = 0; row < level.rows; row++) {
+    for (let col = 0; col < level.cols; col++) {
+      if (tileAt(level, col, row) === 'wall') continue;
+      const rect = roomAt(level, col, row)?.rect;
+      if (!rect) continue;
+      data.set(
+        [rect.col, rect.row, rect.col + rect.w, rect.row + rect.h].map((v) => Math.min(255, v)),
+        (row * level.cols + col) * 4,
+      );
+    }
+  }
+  return { width: level.cols, height: level.rows, channels: 4, data };
+}
 
 /** Light from things that glow: boiler fires, desk lamps, server racks, the trophy case. */
 export function glowSources(level: LevelDef): LightSource[] {

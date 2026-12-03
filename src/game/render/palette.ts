@@ -9,7 +9,7 @@ export const PALETTE = {
   grass: 0x4d6b3c,
   wallSide: 0xe3d9c5,
   wallTop: 0x4a4540,
-  wallDado: 0x3f968e,
+  wallDado: 0x45877f,
   door: 0x8d6e63,
   brass: 0xd4af37,
   skin: 0xf1c27d,
@@ -45,7 +45,7 @@ export const PALETTE = {
 /** Floor colours per room kind: [base, accent]. */
 export const FLOORS: Record<RoomKind | 'doorway', [number, number]> = {
   exterior: [0x494c51, 0x54585e],
-  hallway: [0xd8d2c4, 0xc4bcab],
+  hallway: [0xaca492, 0x878173],
   classroom: [0xb98c5a, 0xa57a4c],
   restroom: [0xe3eaec, 0xbfcbd0],
   closet: [0x8e9196, 0x80838a],

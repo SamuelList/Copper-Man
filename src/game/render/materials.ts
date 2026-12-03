@@ -24,6 +24,14 @@ export interface WorldShading {
   uRoofed: { value: number };
   /** Painted concrete-block relief for walls (see `wallDetailTexture`). */
   uWallDetail: { value: THREE.Texture | null };
+  /**
+   * The air indoors, seen from inside: its colour where the room is fully lit (it takes on the
+   * light of wherever it hangs, so a dark room down the hall stays dark), and in w how thick it
+   * is. A long hallway dissolves into its own light. Zero thickness is clear air.
+   */
+  uHazeIndoors: { value: THREE.Vector4 };
+  /** The air out of doors: the colour of the horizon, and how thick it is. */
+  uHazeOutdoors: { value: THREE.Vector4 };
 }
 
 export function createWorldShading(cols: number, rows: number): WorldShading {
@@ -35,6 +43,8 @@ export function createWorldShading(cols: number, rows: number): WorldShading {
     uFogOn: { value: 1 },
     uRoofed: { value: 0 },
     uWallDetail: { value: null },
+    uHazeIndoors: { value: new THREE.Vector4(1, 1, 1, 0) },
+    uHazeOutdoors: { value: new THREE.Vector4(1, 1, 1, 0) },
   };
 }
 
@@ -135,6 +145,8 @@ uniform float uLightScale;
 uniform vec2 uMapSize;
 uniform float uFogOn;
 uniform float uRoofed;
+uniform vec4 uHazeIndoors;
+uniform vec4 uHazeOutdoors;
 varying vec3 vCopperPos;
 varying vec3 vCopperNormal;
 #ifdef COPPER_BLOCKS
@@ -199,9 +211,13 @@ vec2 copperUv = copperSample / uMapSize;
 float copperInside = step( 0.0, copperUv.x ) * step( copperUv.x, 1.0 ) * step( 0.0, copperUv.y ) * step( copperUv.y, 1.0 );
 vec4 copperBaked = texture2D( uLightMap, copperUv );
 vec3 copperLight = mix( vec3( 1.0 ), copperBaked.rgb * uLightScale, copperInside );
-// Under a roof, most of the sun (and its shadows) stays outside.
-float copperShade = uRoofed * copperInside * ( 1.0 - copperBaked.a ) * 0.62;
-outgoingLight -= ( reflectedLight.directDiffuse + reflectedLight.directSpecular ) * copperShade;
+// Under a roof nearly all of the sun (and its shadows) stays outside, and the light comes
+// from the ceiling instead: most on whatever faces up, least on what faces down, and a little
+// less of it reaches the foot of a wall or a locker than its top.
+float copperRoof = uRoofed * copperInside * ( 1.0 - copperBaked.a );
+outgoingLight -= ( reflectedLight.directDiffuse + reflectedLight.directSpecular ) * copperRoof * 0.88;
+outgoingLight += diffuseColor.rgb * copperRoof * ( 0.105 + 0.085 * vCopperNormal.y );
+copperLight *= 1.0 - copperRoof * ( 1.0 - abs( vCopperNormal.y ) ) * 0.2 * ( 1.0 - smoothstep( 0.0, 1.1, vCopperPos.y ) );
 // Room light dims what a surface reflects, never what it gives off: screens, fire and lamps
 // keep glowing in the dark.
 outgoingLight = ( outgoingLight - totalEmissiveRadiance ) * copperLight + totalEmissiveRadiance;
@@ -209,6 +225,13 @@ outgoingLight = ( outgoingLight - totalEmissiveRadiance ) * copperLight + totalE
   outgoingLight += diffuseColor.rgb * copperLight * COPPER_BOUNCE;
 #endif
 COPPER_LIGHT
+float copperOpen = mix( 1.0, copperBaked.a, copperInside );
+// Seen from under a roof, daylight is brighter than any lamp.
+outgoingLight *= 1.0 + uRoofed * copperOpen * 0.45;
+// Haze: the further off, the more of the air's own light and the less of the thing itself.
+vec4 copperAir = mix( vec4( uHazeIndoors.rgb * copperLight, uHazeIndoors.a ), uHazeOutdoors, copperOpen );
+float copperFar = copperAir.a * length( vViewPosition );
+outgoingLight = mix( outgoingLight, copperAir.rgb, 1.0 - exp( - copperFar * copperFar ) );
 #include <opaque_fragment>
 // Fog: 0 never seen, 0.5 remembered, 1 in sight right now.
 float copperFog = mix( 1.0, texture2D( uFogMap, vec2( copperUv.x, 1.0 - copperUv.y ) ).r, uFogOn * copperInside );
@@ -237,6 +260,8 @@ export function shadeWithWorld<T extends THREE.Material>(
     options.mixed ? '#define COPPER_MIXED' : '',
   ].join('\n');
   const patch = options.patch;
+  // (The world shading brings its own haze, which knows indoors from out.)
+  (material as THREE.Material & { fog?: boolean }).fog = false;
   const vertexDefines =
     (options.joined ? '#define COPPER_JOINED\n' : '') +
     (options.mixed ? '#define COPPER_MIXED\n' : '');

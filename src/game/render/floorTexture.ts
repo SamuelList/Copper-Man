@@ -1,6 +1,10 @@
+import { FIXTURES } from '@core/content/fixtures';
+import { PROPS } from '@core/content/props';
 import { roomAt, tileAt, lightAt } from '@core/level/asciiLevel';
+import { footprintBox, mountSide } from '@core/level/footprint';
 import type { LevelDef, RoomKind } from '@core/level/types';
 import * as THREE from 'three';
+import { ceilingGlow, FITTING_PEAK, roomRects, type Lamp, type PlanImage } from './lighting';
 import { shadeWithWorld, type WorldShading } from './materials';
 import { css, FLOORS } from './palette';
 
@@ -40,6 +44,14 @@ const PX = 32;
 const LAYER_TILES = 2;
 /** Paint map pixels per tile. */
 const PAINT_RES = 24;
+/** Texels per tile of the picture of the ceiling's lamps that polished floors reflect. */
+const GLOW_RES = 16;
+/**
+ * How strongly a floor mirrors the lamps over it (at a glancing angle, fully polished). Well
+ * over 1: a real lamp is far brighter than anything the screen can show it as, and its
+ * reflection is the one place that shows.
+ */
+const LAMP_REFLECTION = 3.2;
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -56,7 +68,7 @@ interface Surface {
 
 const SURFACES: Record<FloorKind, Surface> = {
   exterior: { roughness: 0.94, bump: 1.2, grain: 0.5 },
-  hallway: { roughness: 0.3, bump: 0.7, grain: 0.05 },
+  hallway: { roughness: 0.15, bump: 0.7, grain: 0.06 },
   classroom: { roughness: 0.46, bump: 0.9, grain: 0.1, planks: true },
   restroom: { roughness: 0.2, bump: 1.3, grain: 0.03 },
   closet: { roughness: 0.75, bump: 0.9, grain: 0.3 },
@@ -80,8 +92,11 @@ function tilePattern(ctx: Ctx, kind: FloorKind, x: number, y: number, col: numbe
   ctx.fillStyle = css(accent);
   switch (kind) {
     case 'hallway': {
-      // Big checker linoleum.
+      // Big checker linoleum, with years of dirt in the joints.
       if ((col + row) % 2 === 0) ctx.fillRect(x, y, PX, PX);
+      ctx.fillStyle = 'rgba(52,46,38,0.5)';
+      ctx.fillRect(x, y, PX, 0.5);
+      ctx.fillRect(x, y, 0.5, PX);
       break;
     }
     case 'classroom': {
@@ -365,6 +380,7 @@ export function createFloorPaint(level: LevelDef): THREE.CanvasTexture {
   ctx.globalCompositeOperation = 'lighter';
 
   wallShadows(ctx, level);
+  standingShadows(ctx, level);
 
   // Parking stripes either side of the van.
   ctx.fillStyle = '#00ff00';
@@ -426,6 +442,44 @@ function wallShadows(ctx: Ctx, level: LevelDef) {
   }
 }
 
+/**
+ * The same for whatever stands on the floor: lockers, heaters, desks and bins each sit in a
+ * soft shadow of their own, widest and faintest at its edge. Drawn from the footprint, which
+ * is where core says the thing is.
+ */
+function standingShadows(ctx: Ctx, level: LevelDef) {
+  const standing = [
+    ...level.props.map((p) => ({ tile: p.tile, footprint: PROPS.get(p.defId).footprint })),
+    ...level.fixtures.map((f) => ({ tile: f.tile, footprint: FIXTURES.get(f.defId).footprint })),
+  ];
+  // Rings laid over one another: each adds a little, so the middle is darkest.
+  const rings = [
+    { reach: 0.04, shade: 30 },
+    { reach: 0.09, shade: 22 },
+    { reach: 0.15, shade: 15 },
+    { reach: 0.22, shade: 9 },
+  ];
+  for (const { tile, footprint } of standing) {
+    // Out in the sun, things cast their own shadows.
+    if (roomAt(level, tile.col, tile.row)?.kind === 'exterior') continue;
+    const side = mountSide(level, tile.col, tile.row);
+    const box = footprintBox(footprint, tile.col, tile.row, side, PX);
+    for (const { reach, shade } of rings) {
+      const r = reach * PX;
+      ctx.fillStyle = `rgb(${shade},0,0)`;
+      const x = box.minX - r;
+      const y = box.minY - r;
+      const w = box.maxX - box.minX + r * 2;
+      const h = box.maxY - box.minY + r * 2;
+      ctx.beginPath();
+      // (Older iPhones have no roundRect: square corners will do there.)
+      if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+      else ctx.rect(x, y, w, h);
+      ctx.fill();
+    }
+  }
+}
+
 const FLOOR_DECLARATIONS = /* glsl */ `
 uniform sampler2D uKindMap;
 uniform sampler2D uFloorPaint;
@@ -434,7 +488,32 @@ uniform mediump sampler2DArray uFloorDetail;
 uniform sampler2D uMirror;
 uniform mat4 uMirrorMatrix;
 uniform float uMirrorStrength;
+uniform sampler2D uCeilingGlow;
+uniform sampler2D uRoomRects;
+uniform float uSheen;
 vec2 copperFloorSlope;
+
+float copperHash( vec2 p ) {
+  return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
+}
+// Smooth blotches, 0..1, a unit across.
+float copperBlotch( vec2 p ) {
+  vec2 cell = floor( p );
+  vec2 f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix(
+    mix( copperHash( cell ), copperHash( cell + vec2( 1.0, 0.0 ) ), f.x ),
+    mix( copperHash( cell + vec2( 0.0, 1.0 ) ), copperHash( cell + vec2( 1.0, 1.0 ) ), f.x ),
+    f.y );
+}
+// The room a tile is in, as its rectangle on the plan (see roomRects).
+vec4 copperRoom( vec2 at ) {
+  return floor( texture2D( uRoomRects, ( floor( at ) + 0.5 ) / uMapSize ) * 255.0 + 0.5 );
+}
+float copperWithin( vec2 p, vec4 room ) {
+  vec2 inside = step( room.xy, p ) * step( p, room.zw );
+  return inside.x * inside.y * step( 0.5, room.z );
+}
 `;
 
 const FLOOR_SURFACE = /* glsl */ `
@@ -445,6 +524,13 @@ const FLOOR_SURFACE = /* glsl */ `
   vec4 copperDetail = texture( uFloorDetail, copperLayer );
   diffuseColor.rgb = texture( uFloorAlbedo, copperLayer ).rgb;
   roughnessFactor = copperDetail.r;
+  // No polished floor is evenly polished: feet dull it in some places, the mop leaves it
+  // wetter-looking in others, and the dull patches are the grubby ones. (Laid out in the
+  // world, so the pattern never repeats with the tiles.)
+  float copperPolish = 1.0 - smoothstep( 0.3, 0.6, roughnessFactor );
+  float copperWear = copperBlotch( copperTile * 0.83 + 3.1 ) * 0.5 + copperBlotch( copperTile * 2.9 ) * 0.32 + copperBlotch( copperTile * vec2( 3.1, 11.0 ) ) * 0.18;
+  roughnessFactor = clamp( roughnessFactor + ( copperWear - 0.42 ) * 0.26 * copperPolish, 0.045, 1.0 );
+  diffuseColor.rgb *= 1.0 - 0.12 * smoothstep( 0.5, 0.95, copperWear ) * copperPolish;
   vec3 copperPaint = texture2D( uFloorPaint, vec2( copperTile.x / uMapSize.x, 1.0 - copperTile.y / uMapSize.y ) ).rgb;
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.8, 0.76, 0.64 ), copperPaint.g );
   diffuseColor.rgb *= ( 1.0 - copperPaint.r ) * ( 1.0 - copperPaint.b );
@@ -455,21 +541,70 @@ const FLOOR_SURFACE = /* glsl */ `
 `;
 
 /**
- * The reflection: what the mirrored camera drew, where this bit of floor sees it. Glossier
- * floors reflect more and more sharply (duller ones read blurrier mip levels), grooves bend
- * it, and like any polished floor it's strongest at a glancing angle.
+ * What a polished floor reflects. Glossier floors reflect more and more sharply, grooves bend
+ * the picture, and like any waxed floor it's strongest at a glancing angle.
+ *
+ * The room itself comes from the mirrored camera (see FloorMirror), where a device can afford
+ * to draw it; elsewhere the floor makes do with the plain sheen of a lit ceiling. The ceiling's
+ * lamps are worked out here instead, the same on every device: the line from the eye bounces
+ * off the floor up to the ceiling, where `uCeilingGlow` says what hangs. A floor that isn't a
+ * perfect mirror scatters that line up and down far more than side to side, which is what
+ * draws each lamp out into a streak toward you: three looks along the scatter, each one
+ * stretched (by the sampler's own anisotropic filter) to cover its share of it.
  */
 const FLOOR_REFLECTION = /* glsl */ `
-if ( uMirrorStrength > 0.0 ) {
+{
   float copperGloss = 1.0 - roughnessFactor;
   copperGloss *= copperGloss;
   if ( copperGloss > 0.01 ) {
-    vec4 copperMirrorAt = uMirrorMatrix * vec4( vCopperPos, 1.0 );
-    vec2 copperMirrorUv = copperMirrorAt.xy / copperMirrorAt.w + copperFloorSlope * 0.012;
-    vec3 copperReflected = textureLod( uMirror, copperMirrorUv, roughnessFactor * 6.0 ).rgb;
     float copperGlance = 1.0 - saturate( dot( geometryViewDir, normal ) );
-    float copperFresnel = 0.07 + 0.93 * pow( copperGlance, 5.0 );
-    outgoingLight += min( copperReflected, vec3( 6.0 ) ) * copperFresnel * copperGloss * uMirrorStrength;
+    float copperFresnel = 0.06 + 0.94 * pow( copperGlance, 5.0 );
+    if ( uMirrorStrength > 0.0 ) {
+      vec4 copperMirrorAt = uMirrorMatrix * vec4( vCopperPos, 1.0 );
+      vec2 copperMirrorUv = copperMirrorAt.xy / copperMirrorAt.w + copperFloorSlope * 0.012;
+      float copperBlur = roughnessFactor * 6.0;
+      // Smeared up and down the screen, as a waxed floor smears whatever stands on it.
+      vec2 copperSmudge = vec2( 0.0, roughnessFactor * 0.16 * copperGlance );
+      vec3 copperReflected = textureLod( uMirror, copperMirrorUv, copperBlur ).rgb * 0.5
+        + textureLod( uMirror, copperMirrorUv + copperSmudge, copperBlur + 1.0 ).rgb * 0.25
+        + textureLod( uMirror, copperMirrorUv - copperSmudge, copperBlur + 1.0 ).rgb * 0.25;
+      outgoingLight += min( copperReflected, vec3( 6.0 ) ) * copperFresnel * copperGloss * uMirrorStrength;
+    }
+    // Only under a roof is there a ceiling to see.
+    if ( copperRoof > 0.0 ) {
+      vec3 copperTilt = normalize( vec3( copperFloorSlope.x * 0.3, 1.0, copperFloorSlope.y * 0.3 ) );
+      vec3 copperBack = reflect( normalize( vCopperPos - cameraPosition ), copperTilt );
+      vec2 copperHere = vCopperPos.xz;
+      float copperScatter = 0.008 + roughnessFactor * roughnessFactor * 1.1;
+      vec4 copperRoomHere = copperRoom( copperHere );
+      vec2 copperGo = copperBack.xz * ( CEILING_HEIGHT / max( copperBack.y, 0.03 ) );
+      vec4 copperRoomThere = copperRoom( copperHere + copperGo );
+      // Where the line leaves this room: straight into the next (two halls crossing), or is
+      // there a wall in the way?
+      vec2 copperSafe = vec2( abs( copperGo.x ) < 1e-4 ? 1e-4 : copperGo.x, abs( copperGo.y ) < 1e-4 ? 1e-4 : copperGo.y );
+      vec2 copperWhen = ( mix( copperRoomHere.xy, copperRoomHere.zw, step( 0.0, copperSafe ) ) - copperHere ) / copperSafe;
+      vec2 copperOut = copperHere + copperGo * ( min( copperWhen.x, copperWhen.y ) + 0.02 / max( length( copperGo ), 0.02 ) );
+      float copperJoined = copperWithin( copperOut, copperRoomThere ) * step( 0.5, copperRoomHere.z );
+      vec2 copperAcross = normalize( vec2( - copperBack.z, copperBack.x ) + 1e-5 );
+      float copperLamps = 0.0;
+      for ( int i = 0; i < 3; i ++ ) {
+        float copperLean = ( float( i ) - 1.0 ) * copperScatter * 0.667;
+        float copperNear = CEILING_HEIGHT / max( copperBack.y + copperLean + copperScatter * 0.333, 0.03 );
+        float copperFar = CEILING_HEIGHT / max( copperBack.y + copperLean - copperScatter * 0.333, 0.03 );
+        float copperMid = ( copperNear + copperFar ) * 0.5;
+        vec2 copperAt = copperHere + copperBack.xz * copperMid;
+        float copperWide = max( 0.05, roughnessFactor * roughnessFactor * copperMid * 0.9 );
+        float copperClear = max( copperWithin( copperAt, copperRoomHere ), copperWithin( copperAt, copperRoomThere ) * copperJoined );
+        copperLamps += textureGrad( uCeilingGlow, copperAt / uMapSize,
+          copperBack.xz * ( copperFar - copperNear ) / uMapSize, copperAcross * copperWide / uMapSize ).r
+          * copperClear * ( i == 1 ? 0.5 : 0.25 );
+      }
+      // The lamps are the colour of the light they give the room.
+      vec3 copperWarmth = copperLight / max( max( copperLight.r, copperLight.g ), max( copperLight.b, 1e-3 ) );
+      outgoingLight += copperWarmth * min( copperLamps * copperFresnel * copperGloss * LAMP_REFLECTION, 7.0 ) * copperRoof;
+      // Without the mirror, at least the pale ceiling shows in the wax.
+      outgoingLight += vec3( 0.4, 0.39, 0.36 ) * copperLight * copperFresnel * copperGloss * copperRoof * uSheen;
+    }
   }
 }
 `;
@@ -484,21 +619,54 @@ export interface FloorMaterial {
   dispose(): void;
 }
 
-/** The floor's material: world shading plus the layered surface above. */
+/** A layout over the floor plan (see lighting.ts) as a texture the floor can look things up in. */
+function planTexture(image: PlanImage, smooth: boolean, anisotropy: number) {
+  const texture = new THREE.DataTexture(
+    image.data,
+    image.width,
+    image.height,
+    image.channels === 1 ? THREE.RedFormat : THREE.RGBAFormat,
+  );
+  texture.unpackAlignment = 1;
+  if (smooth) {
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.generateMipmaps = true;
+    texture.anisotropy = anisotropy;
+  }
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * The floor's material: world shading plus the layered surface above. `lamps` and
+ * `ceilingHeight` are for the lights a polished floor mirrors; `maxAnisotropy` is the most the
+ * device's samplers can stretch, which is what draws those reflections out into streaks.
+ */
 export function createFloorMaterial(
   level: LevelDef,
   shading: WorldShading,
   layerSize: number,
   anisotropy: number,
+  lamps: readonly Lamp[],
+  ceilingHeight: number,
+  maxAnisotropy: number,
 ): FloorMaterial {
   const layers = createFloorLayers(layerSize, anisotropy);
   const kindMap = createKindMap(level);
   const paint = createFloorPaint(level);
+  const glow = planTexture(ceilingGlow(level, lamps, GLOW_RES), true, maxAnisotropy);
+  const rects = planTexture(roomRects(level), false, 1);
   const mirror = {
     uMirror: { value: null as THREE.Texture | null },
     uMirrorMatrix: { value: new THREE.Matrix4() },
     uMirrorStrength: { value: 0 },
+    uSheen: { value: 1 },
   };
+  const number = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
+  const constants =
+    `#define CEILING_HEIGHT ${number(ceilingHeight)}\n` +
+    `#define LAMP_REFLECTION ${number(LAMP_REFLECTION * FITTING_PEAK)}\n`;
   // Physical, for `specularIntensity`: a waxed floor seen at a glancing angle would otherwise
   // mirror the whole (very bright) studio environment and wash out.
   const material = shadeWithWorld(
@@ -512,9 +680,11 @@ export function createFloorMaterial(
           uFloorPaint: { value: paint },
           uFloorAlbedo: { value: layers.albedo },
           uFloorDetail: { value: layers.detail },
+          uCeilingGlow: { value: glow },
+          uRoomRects: { value: rects },
           ...mirror,
         },
-        declarations: FLOOR_DECLARATIONS,
+        declarations: constants + FLOOR_DECLARATIONS,
         surface: FLOOR_SURFACE,
         light: FLOOR_REFLECTION,
       },
@@ -526,14 +696,19 @@ export function createFloorMaterial(
       mirror.uMirror.value = texture;
       mirror.uMirrorMatrix.value.copy(matrix);
       mirror.uMirrorStrength.value = texture ? strength : 0;
-      // With a true reflection, the studio environment has less to add.
-      material.specularIntensity = texture && strength > 0 ? 0.3 : 0.55;
+      const mirrored = !!texture && strength > 0;
+      mirror.uSheen.value = mirrored ? 0 : 1;
+      // With a true reflection, or a roof whose lamps the floor draws for itself, the studio
+      // environment has less to add.
+      material.specularIntensity = mirrored ? 0.3 : shading.uRoofed.value > 0 ? 0.22 : 0.55;
     },
     dispose() {
       layers.albedo.dispose();
       layers.detail.dispose();
       kindMap.dispose();
       paint.dispose();
+      glow.dispose();
+      rects.dispose();
       material.dispose();
     },
   };

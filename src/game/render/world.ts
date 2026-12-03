@@ -65,6 +65,20 @@ const SUN_OFFSET = new THREE.Vector3(-18, 34, -22);
  * rooms and outdoors).
  */
 const ENVIRONMENT_LIGHT = 4.5;
+/** The even light from all around: open sky over the diorama, and the dark ground under it. */
+const SKY_LIGHT = { above: 0xe3ecff, below: 0x40362c, intensity: 0.95 };
+/**
+ * The same light with the roof on: warm lamps and a pale ceiling above, and what a polished
+ * floor gives back from below.
+ */
+const ROOM_LIGHT = { above: 0xfff3df, below: 0x6f6657, intensity: 1.2 };
+/**
+ * The air indoors, in first person: its colour in a fully lit room (brighter than white, so
+ * the far end of a long hall glows) and how thick it is, about a third gone at 20 tiles.
+ */
+const ROOM_HAZE = { color: [1.5, 1.4, 1.2], density: 0.03 } as const;
+/** The air out of doors: thinner, and the colour of the horizon. */
+const OUTDOOR_HAZE = 0.011;
 
 /**
  * Instanced walls that lower themselves when they would hide the player, with a painted
@@ -323,6 +337,9 @@ export function buildWorld(
     kit.shading,
     coarsePointer ? 256 : 512,
     anisotropy,
+    lights.lamps,
+    WALL_HEIGHT,
+    renderer.capabilities.getMaxAnisotropy(),
   );
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(cols, rows), floorSurface.material);
   floor.rotation.x = -Math.PI / 2;
@@ -470,7 +487,8 @@ export function buildWorld(
   scene.fog = haze;
 
   // Lighting: soft sky fill + a warm key light whose shadows follow the view.
-  scene.add(new THREE.HemisphereLight(0xe3ecff, 0x40362c, 0.95));
+  const sky = new THREE.HemisphereLight(SKY_LIGHT.above, SKY_LIGHT.below, SKY_LIGHT.intensity);
+  scene.add(sky);
   // The studio environment lights the scene as well as reflecting in it. A device that goes
   // without it (see QualityGovernor) gets the same light from here, minus the reflections.
   const standIn = new THREE.AmbientLight(0xffffff, 0);
@@ -538,11 +556,17 @@ export function buildWorld(
       interior.visible = on;
       indoors.visible = on;
       outdoors.group.visible = on;
-      haze.density = on ? 0.011 : 0;
+      haze.density = on ? OUTDOOR_HAZE : 0;
+      kit.shading.uHazeIndoors.value.set(...ROOM_HAZE.color, on ? ROOM_HAZE.density : 0);
+      kit.shading.uHazeOutdoors.value.set(HORIZON.r, HORIZON.g, HORIZON.b, on ? OUTDOOR_HAZE : 0);
+      const light = on ? ROOM_LIGHT : SKY_LIGHT;
+      sky.color.setHex(light.above);
+      sky.groundColor.setHex(light.below);
+      sky.intensity = light.intensity;
       kit.shading.uFogOn.value = on ? 0 : 1;
       kit.shading.uRoofed.value = on ? 1 : 0;
       // Indoors the lamps should do the lighting, not an even glow from all around.
-      scene.environmentIntensity = on ? 0.3 : 0.5;
+      scene.environmentIntensity = on ? 0.2 : 0.5;
     },
     cull(seen) {
       // Sky, far ground and distant trees: only if some of the outdoors is in view.
