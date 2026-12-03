@@ -48,6 +48,11 @@ export interface SurfaceOptions {
   /** Painted concrete blocks on vertical faces. */
   blocks?: boolean;
   /**
+   * The wall is a painted lower band this tall (tiles): a darker line caps it off, and a dark
+   * base strip runs along the floor.
+   */
+  band?: number;
+  /**
    * Tile-sized blocks drawn as instances (the walls). Each instance says in `aJoined` which of
    * its sides are pressed against a neighbour that covers them (1: +x, 2: -x, 4: +z, 8: -z,
    * added up), and those faces aren't drawn.
@@ -159,10 +164,26 @@ const SURFACE_BODY = /* glsl */ `
   // Painted concrete blocks, laid out in world space so they hold still while a wall sinks.
   if ( abs( vCopperNormal.y ) < 0.5 ) {
     vec3 copperAlong = abs( vCopperNormal.x ) > 0.5 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 1.0, 0.0, 0.0 );
-    vec4 copperBlock = texture2D( uWallDetail, vec2( dot( vCopperPos, copperAlong ), vCopperPos.y ) * vec2( 2.0, 1.875 ) );
-    diffuseColor.rgb *= copperBlock.r;
+    vec2 copperWallUv = vec2( dot( vCopperPos, copperAlong ), vCopperPos.y ) * vec2( 2.0, 1.875 );
+    vec4 copperBlock = texture2D( uWallDetail, copperWallUv );
+    // No two blocks took the paint quite alike (a repeat is two blocks by four courses, every
+    // other course shifted half a block).
+    float copperCourse = floor( copperWallUv.y * 4.0 );
+    vec2 copperCell = vec2( floor( copperWallUv.x * 2.0 + mod( copperCourse, 2.0 ) * 0.5 ), copperCourse );
+    float copperTone = fract( sin( dot( copperCell, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+    diffuseColor.rgb *= copperBlock.r * ( 0.95 + copperTone * 0.1 );
+    // Scuffs and mop water: a wall is grubbier toward the floor.
+    diffuseColor.rgb *= 1.0 - 0.16 * smoothstep( 0.34, 0.0, vCopperPos.y );
     roughnessFactor = clamp( roughnessFactor + ( copperBlock.a - 0.5 ) * 0.5, 0.05, 1.0 );
-    vec2 copperSlope = ( copperBlock.gb * 2.0 - 1.0 ) * 0.9;
+    #ifdef COPPER_BAND
+      float copperCap = smoothstep( COPPER_BAND - 0.034, COPPER_BAND - 0.026, vCopperPos.y );
+      diffuseColor.rgb *= 1.0 - 0.42 * copperCap;
+      float copperBase = 1.0 - smoothstep( 0.058, 0.066, vCopperPos.y );
+      diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.045, 0.05, 0.055 ), copperBase * 0.88 );
+      roughnessFactor = mix( roughnessFactor, 0.42, copperBase );
+      copperBlock.gb = mix( copperBlock.gb, vec2( 0.5 ), copperBase );
+    #endif
+    vec2 copperSlope = ( copperBlock.gb * 2.0 - 1.0 ) * 1.25;
     normal = normalize( normal + ( viewMatrix * vec4( copperAlong * copperSlope.x + vec3( 0.0, copperSlope.y, 0.0 ), 0.0 ) ).xyz );
   }
 #endif
@@ -211,6 +232,7 @@ export function shadeWithWorld<T extends THREE.Material>(
   const defines = [
     `#define COPPER_REACH ${glslFloat(reach)}`,
     options.blocks ? '#define COPPER_BLOCKS' : '',
+    options.band ? `#define COPPER_BAND ${glslFloat(options.band)}` : '',
     options.bounce ? `#define COPPER_BOUNCE ${glslFloat(options.bounce)}` : '',
     options.mixed ? '#define COPPER_MIXED' : '',
   ].join('\n');
@@ -237,7 +259,7 @@ export function shadeWithWorld<T extends THREE.Material>(
         );
   };
   const flags = `${options.blocks ? 1 : 0}${options.joined ? 1 : 0}${options.mixed ? 1 : 0}`;
-  const key = `copper:${reach}:${flags}:${options.bounce ?? 0}:${patch?.key ?? ''}`;
+  const key = `copper:${reach}:${flags}:${options.band ?? 0}:${options.bounce ?? 0}:${patch?.key ?? ''}`;
   material.customProgramCacheKey = () => key;
   return material;
 }
@@ -320,16 +342,17 @@ export class MaterialKit {
   /**
    * Painted block wall. Each face takes its light from the room it looks into, and carries the
    * block relief (which stays put in world space as walls sink out of the way). `joined` is for
-   * instanced wall blocks that say which of their sides are covered (see `SurfaceOptions`).
+   * instanced wall blocks that say which of their sides are covered (see `SurfaceOptions`),
+   * and `band` for the painted lower band (its height, for the line that caps it).
    */
-  wall(color: number, roughness: number, joined = false) {
-    const key = `wall:${color}:${roughness}:${joined}`;
+  wall(color: number, roughness: number, joined = false, band?: number) {
+    const key = `wall:${color}:${roughness}:${joined}:${band ?? 0}`;
     let m = this.cache.get(key);
     if (!m) {
       m = shadeWithWorld(
         new THREE.MeshStandardMaterial({ color, roughness, flatShading: true }),
         this.shading,
-        { reach: 0.55, blocks: true, joined },
+        { reach: 0.55, blocks: true, joined, band },
       );
       this.cache.set(key, m);
     }

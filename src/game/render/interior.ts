@@ -162,7 +162,7 @@ function buildFittings(
  * reads better there) and a casing around it on both faces.
  */
 function buildDoorHeads(level: LevelDef, kit: MaterialKit, height: number): THREE.Object3D {
-  const wall = kit.wall(PALETTE.wallSide, 0.9);
+  const wall = kit.wall(PALETTE.wallSide, 0.78);
   const casing = kit.get(PALETTE.door, { roughness: 0.55 });
   const open = (col: number, row: number) => tileAt(level, col, row) !== 'wall';
   const frames: THREE.Object3D[] = [];

@@ -34,8 +34,8 @@ import { fitShadowBox, shadowMapSize, type ShadowBox } from './shadowFit';
 
 export const WALL_HEIGHT = 1.6;
 const WALL_CUT_HEIGHT = 0.22;
-/** Painted lower band on every wall (school wainscot). */
-const DADO_HEIGHT = 0.55;
+/** Painted lower band on every wall (school wainscot): four of the wall's twelve courses. */
+const DADO_HEIGHT = WALL_HEIGHT / 3;
 /** Half-width of the see-through strip around the player (tiles). */
 const CUT_HALF_WIDTH = 0.4;
 /**
@@ -90,7 +90,7 @@ export class WallCutaway {
   constructor(tiles: { col: number; row: number }[], kit: MaterialKit) {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     geometry.translate(0, 0.5, 0);
-    const side = kit.wall(PALETTE.wallSide, 0.9, true);
+    const side = kit.wall(PALETTE.wallSide, 0.78, true);
     const top = kit.get(PALETTE.wallTop, { roughness: 0.9 });
     // BoxGeometry groups: +x, -x, +y (top), -y, +z, -z
     this.mesh = new THREE.InstancedMesh(
@@ -104,7 +104,7 @@ export class WallCutaway {
     dadoGeometry.translate(0, 0.5, 0);
     this.dado = new THREE.InstancedMesh(
       dadoGeometry,
-      kit.wall(PALETTE.wallDado, 0.55, true),
+      kit.wall(PALETTE.wallDado, 0.42, true, DADO_HEIGHT),
       tiles.length,
     );
     this.dado.receiveShadow = true;

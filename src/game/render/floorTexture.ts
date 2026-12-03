@@ -540,8 +540,8 @@ export function createFloorMaterial(
 }
 
 /**
- * Painted concrete blocks for the walls, generated rather than drawn: r is a slight darkening
- * in the mortar lines, gb the slope of the relief, a the roughness (0.5 = the material's own).
+ * Painted concrete blocks for the walls, generated rather than drawn: r is the darkening in
+ * the mortar lines, gb the slope of the relief, a the roughness (0.5 = the material's own).
  * One repeat is two blocks by four courses, laid in running bond.
  */
 export function wallDetailTexture(anisotropy: number): THREE.DataTexture {
@@ -572,7 +572,8 @@ export function wallDetailTexture(anisotropy: number): THREE.DataTexture {
     for (let x = 0; x < size; x++) {
       const i = (y * size + x) * 4;
       const h = at(x, y);
-      data[i] = Math.round(Math.min(1, 0.86 + h * 0.28) * 255);
+      // The joints sit in their own shadow; the pores only ever darken the paint.
+      data[i] = Math.round(Math.min(1, 0.6 + h * 0.8) * 255);
       data[i + 1] = Math.round(Math.max(0, Math.min(1, 0.5 - (at(x + 1, y) - at(x - 1, y)))) * 255);
       data[i + 2] = Math.round(Math.max(0, Math.min(1, 0.5 - (at(x, y + 1) - at(x, y - 1)))) * 255);
       data[i + 3] = Math.round(Math.max(0, Math.min(1, 0.75 - h * 0.5)) * 255);
