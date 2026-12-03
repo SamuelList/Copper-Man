@@ -18,32 +18,75 @@ export const LOOK_SPEEDS: Record<LookSpeed, { name: string; scale: number }> = {
   fast: { name: 'Fast', scale: 1.5 },
 };
 
+/**
+ * How hard the school is on you. Easygoing is for seeing the place without the pressure:
+ * everyone notices more slowly and the shift is longer (BALANCE.easygoing).
+ */
+export type Pace = 'standard' | 'easygoing';
+
+export const PACE_NAMES: Record<Pace, string> = {
+  standard: 'Standard',
+  easygoing: 'Easygoing',
+};
+
+/** Which thumb gets the buttons on a touch screen; the other gets the stick. */
+export type Handed = 'right' | 'left';
+
+export const HANDED_NAMES: Record<Handed, string> = {
+  right: 'Right',
+  left: 'Left',
+};
+
 export interface SettingsData {
   view: ViewMode;
   lookSpeed: LookSpeed;
+  /** Say what to do next, mark the way there and what's worth stripping. */
+  guide: boolean;
+  /** First person: turn to face what you start working on. */
+  aimAssist: boolean;
+  /** Takes effect from the next shift. */
+  pace: Pace;
+  handed: Handed;
 }
 
 interface SettingsStore extends SettingsData {
   setView(view: ViewMode): void;
   toggleView(): void;
   setLookSpeed(lookSpeed: LookSpeed): void;
+  /** Change any of the rest. */
+  change(settings: Partial<SettingsData>): void;
 }
 
 export const SETTINGS_KEY = 'copper-man/settings';
-export const SETTINGS_VERSION = 2;
+export const SETTINGS_VERSION = 3;
 
-const defaults = (): SettingsData => ({ view: 'iso', lookSpeed: 'normal' });
+const defaults = (): SettingsData => ({
+  view: 'iso',
+  lookSpeed: 'normal',
+  guide: true,
+  aimAssist: true,
+  pace: 'standard',
+  handed: 'right',
+});
 
-/** Anything unrecognised in an old or hand-edited save falls back to the default. */
+/**
+ * Anything unrecognised in an old or hand-edited save falls back to the default (which is
+ * also how a save from before a setting existed picks it up).
+ */
 export function migrateSettings(persisted: unknown): SettingsData {
   const data = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<
     Record<keyof SettingsData, unknown>
   >;
+  const fresh = defaults();
   return {
     view: data.view === 'fps' ? 'fps' : 'iso',
     lookSpeed:
       Object.keys(LOOK_SPEEDS).find((speed): speed is LookSpeed => speed === data.lookSpeed) ??
       'normal',
+    guide: typeof data.guide === 'boolean' ? data.guide : fresh.guide,
+    aimAssist: typeof data.aimAssist === 'boolean' ? data.aimAssist : fresh.aimAssist,
+    pace: data.pace === 'easygoing' ? 'easygoing' : 'standard',
+    handed: data.handed === 'left' ? 'left' : 'right',
   };
 }
 
@@ -74,13 +117,21 @@ export const createSettingsStore = (storage: () => StateStorage = safeLocalStora
         setView: (view) => set({ view }),
         toggleView: () => set((s) => ({ view: s.view === 'iso' ? 'fps' : 'iso' })),
         setLookSpeed: (lookSpeed) => set({ lookSpeed }),
+        change: (settings) => set(settings),
       }),
       {
         name: SETTINGS_KEY,
         version: SETTINGS_VERSION,
         storage: createJSONStorage(storage),
         migrate: migrateSettings,
-        partialize: (s) => ({ view: s.view, lookSpeed: s.lookSpeed }),
+        partialize: ({ view, lookSpeed, guide, aimAssist, pace, handed }) => ({
+          view,
+          lookSpeed,
+          guide,
+          aimAssist,
+          pace,
+          handed,
+        }),
       },
     ),
   );

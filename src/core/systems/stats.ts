@@ -74,16 +74,20 @@ export function combineModifiers(list: readonly Modifiers[]): Required<Modifiers
   return out as Required<Modifiers>;
 }
 
-/** Everything a worker brings to a shift: base stats + best gear in each category + skills. */
+/**
+ * Everything a worker brings to a shift: base stats + best gear in each category + skills,
+ * plus anything `extra` that applies to the shift as a whole (the easygoing pace).
+ */
 export function deriveStats(
   character: CharacterDef,
   ownedUpgrades: readonly string[],
   skills: readonly string[] = [],
+  extra: readonly Modifiers[] = [],
 ): EffectiveStats {
   const active = activeUpgrades(ownedUpgrades);
   const gear = Object.values(active).map((u) => u.effect);
   const learned = skills.map((id) => SKILLS.find(id)?.effect).filter((e) => e !== undefined);
-  const m = combineModifiers([...gear, ...learned]);
+  const m = combineModifiers([...gear, ...learned, ...extra]);
   const walkSpeed = BALANCE.player.walkSpeed[character.stats.speed] * m.speedMult;
   return {
     walkSpeed,

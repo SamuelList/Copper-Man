@@ -4,6 +4,7 @@ import { bagTotal, isBagFull } from '@core/systems/bag';
 import { useShiftStore } from '@state/shiftStore';
 import type { CSSProperties } from 'react';
 import { clock, css, money, units } from '../format';
+import { GoalChip } from './GoalChip';
 import {
   LOW_TIME,
   lightLabel,
@@ -153,6 +154,7 @@ export function TouchBar() {
       <StatusChip />
       <ViewButton />
       <PauseButton />
+      <GoalChip className={styles.goal} />
     </div>
   );
 }

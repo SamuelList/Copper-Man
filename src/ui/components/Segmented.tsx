@@ -10,6 +10,8 @@ interface Props<T extends string> {
   onChange(value: T): void;
   /** Stretch to the width of the container (a column of buttons). */
   fill?: boolean;
+  /** Only as wide as its options need (beside a label, in a list of settings). */
+  compact?: boolean;
 }
 
 /** A row of buttons of which exactly one is chosen. */
@@ -20,10 +22,11 @@ export function Segmented<T extends string>({
   value,
   onChange,
   fill,
+  compact,
 }: Props<T>) {
   return (
     <div
-      className={styles.tabs}
+      className={[styles.tabs, compact && styles.tabsCompact].filter(Boolean).join(' ')}
       style={fill ? { width: '100%' } : undefined}
       role="radiogroup"
       aria-label={label}

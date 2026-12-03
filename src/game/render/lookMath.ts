@@ -53,6 +53,40 @@ export function bearingTo(
   return wrap(Math.atan2(target.y - eye.y, target.x - eye.x) - yaw);
 }
 
+/** Looking at something closer than this (tiles), the head doesn't tip any further. */
+const NEAREST_LOOK = 0.55;
+/** How far down the eyes will follow something at their feet. */
+const DEEPEST_LOOK = (38 * Math.PI) / 180;
+
+/**
+ * The look that faces a point `height` tiles off the floor. Positions are on the map, in
+ * tiles. Standing right on top of the point keeps the heading given as `yaw`.
+ */
+export function lookToward(
+  eye: { x: number; y: number },
+  target: { x: number; y: number },
+  height: number,
+  yaw = 0,
+): Look {
+  const dx = target.x - eye.x;
+  const dy = target.y - eye.y;
+  const away = Math.hypot(dx, dy);
+  const pitch = Math.atan2(height - EYE_HEIGHT, Math.max(away, NEAREST_LOOK));
+  return {
+    yaw: away > 1e-4 ? Math.atan2(dy, dx) : yaw,
+    pitch: Math.max(-DEEPEST_LOOK, Math.min(MAX_PITCH, pitch)),
+  };
+}
+
+/** Part of the way from one look to another (`amount` 0..1), turning the short way round. */
+export function easeLook(from: Look, to: Look, amount: number): Look {
+  const k = Math.max(0, Math.min(1, amount));
+  return {
+    yaw: wrap(from.yaw + wrap(to.yaw - from.yaw) * k),
+    pitch: from.pitch + (to.pitch - from.pitch) * k,
+  };
+}
+
 const HORIZONTAL_FOV = (96 * Math.PI) / 180;
 /** The least and most the view takes in from top to bottom, degrees. */
 const MIN_VERTICAL_FOV = 58;

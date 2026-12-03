@@ -1,0 +1,96 @@
+/*
+ * The guide's chip: what to do next, with an arrow that points the way. Tinted rather than
+ * blurred, like the rest of the phone HUD (see touchBar.module.css).
+ */
+
+.goal {
+  --tone: var(--copper-bright);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 11px 0 6px;
+  border-radius: 999px;
+  background: rgb(10 12 16 / 0.68);
+  border: 1px solid rgb(255 255 255 / 0.09);
+  box-shadow:
+    0 2px 10px rgb(0 0 0 / 0.25),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: none;
+}
+
+.goal[data-kind='hide'] {
+  --tone: var(--bad);
+  border-color: rgb(239 83 80 / 0.55);
+  color: #ffcdd2;
+}
+
+.goal[data-kind='sell'] {
+  --tone: var(--good);
+}
+
+.goal[data-kind='wait'] {
+  --tone: var(--text-dim);
+}
+
+/* A disc with an arrowhead in it. With nowhere to point, the arrowhead gives way to a dot. */
+.arrow {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tone) 22%, transparent);
+  color: var(--tone);
+  transition: transform 0.12s linear;
+}
+
+.arrow svg {
+  display: block;
+}
+
+.arrow[data-pointing='false'] {
+  transform: none !important;
+}
+
+.arrow[data-pointing='false'] svg {
+  display: none;
+}
+
+.arrow[data-pointing='false']::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.steps {
+  flex: none;
+  color: var(--text-dim);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.steps::before {
+  content: '· ';
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrow {
+    transition: none;
+  }
+}

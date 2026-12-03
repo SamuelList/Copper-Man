@@ -23,18 +23,28 @@ export function ViewSwitch({ fill = false }: { fill?: boolean }) {
   return <Segmented label="Camera" options={VIEWS} value={view} onChange={setView} fill={fill} />;
 }
 
-/** How fast a drag of the thumb (or the mouse) turns you in first person. Remembered too. */
-export function LookSpeedSwitch({ fill = false }: { fill?: boolean }) {
+/**
+ * How fast a drag of the thumb (or the mouse) turns you in first person. Remembered too.
+ * `compact` is for a list of settings, where the row already says what it is.
+ */
+export function LookSpeedSwitch({
+  fill = false,
+  compact = false,
+}: {
+  fill?: boolean;
+  compact?: boolean;
+}) {
   const speed = useSettings((s) => s.lookSpeed);
   const setSpeed = useSettings((s) => s.setLookSpeed);
   return (
     <Segmented
       label="Look speed"
-      caption="Look"
+      caption={compact ? undefined : 'Look'}
       options={SPEEDS}
       value={speed}
       onChange={setSpeed}
       fill={fill}
+      compact={compact}
     />
   );
 }

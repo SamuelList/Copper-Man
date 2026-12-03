@@ -3,7 +3,9 @@ import { NPCS } from '@core/content/npcs';
 import { useAppStore } from '@state/appStore';
 import { useCareerStore } from '@state/careerStore';
 import { useInputMode } from '@state/inputMode';
+import { useState } from 'react';
 import { Button, Panel } from '../components';
+import { SettingsList } from '../components/Settings';
 import { ViewSwitch } from '../components/ViewSwitch';
 import { money } from '../format';
 import styles from './screens.module.css';
@@ -14,6 +16,7 @@ export function TitleScreen() {
   const canContinue = active && !fired;
   // Say it the way this player will do it: thumbs on a phone, keys at a desk.
   const touch = useInputMode((s) => s.mode === 'touch');
+  const [settings, setSettings] = useState(false);
 
   return (
     <main className={[styles.screen, styles.center].join(' ')}>
@@ -37,13 +40,28 @@ export function TitleScreen() {
         </Button>
       </div>
       <ViewSwitch />
+      <Button
+        variant="ghost"
+        size="small"
+        onClick={() => setSettings((open) => !open)}
+        aria-expanded={settings}
+        style={{ marginTop: '0.75rem' }}
+      >
+        {settings ? 'Hide settings' : 'Settings'}
+      </Button>
+      {settings && (
+        <Panel className={styles.how}>
+          <h2>Settings</h2>
+          <SettingsList touch={touch} />
+        </Panel>
+      )}
       <Panel className={styles.how}>
         <h2>How to play</h2>
         <ul>
           <li>
             <strong>Scrap fixtures</strong> — fountains, heaters, toilets, lamps.{' '}
             {touch ? (
-              <>Stand next to one and hold the ✋ button.</>
+              <>Stand next to one and hold the ✋ button (or tap it, and it stays on).</>
             ) : (
               <>
                 Hold <strong>E</strong> next to one.
@@ -85,6 +103,11 @@ export function TitleScreen() {
           <li>
             <strong>Level up.</strong> Everything you do earns XP. Each level is a skill point for
             the Shadow, Hustle or Wheeler-Dealer trees.
+          </li>
+          <li>
+            <strong>Follow the guide, or don&apos;t.</strong> A chip says what to do next, a trail
+            on the floor marks the way, and anything worth stripping glints. It only knows what
+            you&apos;ve seen. Turn it off in Settings, where you can also pick an easygoing pace.
           </li>
           <li>
             <strong>Pick your view.</strong> Watch the school from above, or go first person and

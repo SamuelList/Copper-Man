@@ -11,7 +11,9 @@
   right: max(8px, var(--safe-right));
   display: grid;
   grid-template-columns: auto auto 1fr auto auto auto;
-  grid-template-areas: 'shift bag detect status view pause';
+  grid-template-areas:
+    'shift bag detect status view pause'
+    'goal goal goal . . .';
   align-items: center;
   gap: 6px;
   pointer-events: none;
@@ -214,6 +216,13 @@
   font-size: 11px;
 }
 
+/* ---- What to do next (the guide), on a row of its own under the rest ---- */
+
+.goal {
+  grid-area: goal;
+  justify-self: start;
+}
+
 /* ---- Switch view, pause ---- */
 
 /*
@@ -259,7 +268,8 @@
     grid-template-columns: auto 1fr auto auto auto;
     grid-template-areas:
       'shift shift status view pause'
-      'bag detect detect detect detect';
+      'bag detect detect detect detect'
+      'goal goal goal goal goal';
   }
 
   .detect {

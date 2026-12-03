@@ -68,6 +68,21 @@ export function useDetection() {
   return { ...d, spotted, tone };
 }
 
+/**
+ * What the guide suggests doing next, or null when it's switched off (or there's no shift to
+ * guide).
+ */
+export function useGoal() {
+  const on = useSettings((s) => s.guide);
+  const goal = useShiftStore(
+    useShallow((s) => {
+      const g = s.snapshot?.status === 'running' ? s.snapshot.goal : null;
+      return g ? { kind: g.kind, text: g.text, steps: g.steps } : null;
+    }),
+  );
+  return on ? goal : null;
+}
+
 /** Light where you stand, 0 (dark) to 1 (lit), in steps of 0.05. */
 export const useLight = () => useShiftStore((s) => Math.round((s.snapshot?.light ?? 1) * 20) / 20);
 

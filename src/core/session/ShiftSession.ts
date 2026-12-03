@@ -48,6 +48,8 @@ import type {
 } from '../model/types';
 import { addToBag, bagFree, bagTotal, createBag, emptyBag } from '../systems/bag';
 import { saleValue } from '../systems/economy';
+import { chooseGoal, nearestFrontier, routeLength } from '../systems/guidance';
+import { findPath } from '../systems/pathfinding';
 import { bossSpeedMult, escalationLevel } from '../systems/escalation';
 import { steerMove, type Detour } from '../systems/movement';
 import {
@@ -77,6 +79,7 @@ import type {
   CoworkerState,
   DoorState,
   FixtureState,
+  Guidance,
   InteractionTarget,
   PlayerInput,
   PlayerState,
@@ -142,6 +145,8 @@ export class ShiftSession {
   /** In-progress sidestep around an object (see steerMove). */
   private detour: Detour | null = null;
   private focus: InteractionTarget | null = null;
+  /** The guide's last look at what to do next, and when (shift seconds). */
+  private guide: { at: number; value: Guidance } | null = null;
   /** The look direction given with this tick's input, if the view has one (first person). */
   private aim: number | null = null;
   private suspicion = { carrying: false, scrapping: false };
@@ -189,7 +194,12 @@ export class ShiftSession {
     this.grid = new LevelGrid(config.level, TILE_SIZE);
     this.character = CHARACTERS.get(config.characterId);
     this.ability = this.character.abilityId ? ABILITIES.get(this.character.abilityId) : null;
-    this.stats = deriveStats(this.character, config.ownedUpgrades, config.skills ?? []);
+    this.stats = deriveStats(
+      this.character,
+      config.ownedUpgrades,
+      config.skills ?? [],
+      config.easygoing ? [BALANCE.easygoing] : [],
+    );
     this.duration = config.durationSeconds ?? this.stats.shiftSeconds;
     this.forgiveness = this.stats.catchForgiveness;
     this.inventory = { ...(config.inventory ?? {}) };
@@ -371,6 +381,115 @@ export class ShiftSession {
     if (this.elapsed >= this.duration) this.end('time');
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Guidance (what to do next, for players who want to be told)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * What the worker would be wise to do next and the walk there. Looked at afresh a couple of
+   * times a second of shift time, however often it's asked for.
+   */
+  guidance(): Guidance {
+    const cached = this.guide;
+    if (cached && this.elapsed - cached.at < BALANCE.guidance.refreshSeconds) return cached.value;
+    const p = this.player.pos;
+    // Each place is walked to at most once per look.
+    const routes = new Map<Vec2, Vec2[] | null>();
+    const routeTo = (to: Vec2) => {
+      let route = routes.get(to);
+      if (route === undefined) routes.set(to, (route = this.routeTo(to)));
+      return route;
+    };
+    const van = this.vanBoxes
+      .map(boxCenter)
+      .reduce<Vec2 | null>((best, c) => (!best || dist(p, c) < dist(p, best) ? c : best), null);
+    // Only what the worker has laid eyes on: the guide doesn't know the school any better.
+    const seen = (t: TilePos) => this.explored.has(t.col, t.row);
+    const goal = chooseGoal({
+      pos: p,
+      chased: this.boss.mode === 'chase',
+      carried: bagTotal(this.bag),
+      free: bagFree(this.bag),
+      timeLeft: this.timeLeft,
+      heartsLeft: this.stats.maxWarnings - this.warnings,
+      coworker: !this.coworker.found && seen(this.coworker.tile) ? this.coworker.pos : null,
+      van,
+      fixtures: this.fixtures
+        .filter((f) => seen(f.tile) && this.canScrap(f))
+        .map((f) => ({ name: f.def.name, pos: f.pos })),
+      doors: this.doors
+        .filter((d) => d.locked && seen(d.tile) && !this.doorNeeds(d))
+        .map((d) => tileCenter(TILE_SIZE, d.tile.col, d.tile.row)),
+      walk: (to) => {
+        const route = routeTo(to);
+        return route && routeLength(route);
+      },
+      frontier: () => this.frontier(),
+    });
+    const value: Guidance = { goal, route: (goal.target && routeTo(goal.target)) ?? [] };
+    this.guide = { at: this.elapsed, value };
+    return value;
+  }
+
+  /** Could the worker strip this right now: it's grown back, and they have the gear for it? */
+  canScrap(fixture: FixtureState): boolean {
+    return (
+      fixture.rechargeLeft <= 0 &&
+      !unmetRequirement(fixture.def.requires, {
+        level: this.workerLevel,
+        gearTiers: this.stats.gearTiers,
+      })
+    );
+  }
+
+  /** What the worker still lacks to open a door, or null if they can. */
+  private doorNeeds(door: DoorState): string | null {
+    if (!door.security) return null;
+    return unmetRequirement(
+      { gear: { keys: 2 } },
+      { level: this.workerLevel, gearTiers: this.stats.gearTiers },
+    );
+  }
+
+  /** Where the worker can walk by way of what they've seen. */
+  private knownGround = (col: number, row: number) =>
+    this.studentNav.passable(col, row) && this.explored.has(col, row);
+
+  /**
+   * The walk from the worker to a place, ending at the place itself, by way of what they've
+   * seen of the school. A fixture, a locked door or the van stands on a tile nobody can walk
+   * onto, so that one tile is let through for the search and the route arrives from whichever
+   * side is the shorter walk.
+   */
+  private routeTo(to: Vec2): Vec2[] | null {
+    const nav = this.studentNav;
+    const p = this.player.pos;
+    const goal = worldToTile(TILE_SIZE, to.x, to.y);
+    const passable = (col: number, row: number) =>
+      (col === goal.col && row === goal.row) || this.knownGround(col, row);
+    const start = worldToTile(TILE_SIZE, p.x, p.y);
+    const path = findPath(nav.cols, nav.rows, passable, start, goal);
+    if (!path) return null;
+    const through = path.slice(0, -1).map((t) => tileCenter(TILE_SIZE, t.col, t.row));
+    return [{ ...p }, ...through, { ...to }];
+  }
+
+  /**
+   * The nearest edge of what the worker has seen: indoors for preference (that's where the
+   * copper is), and failing that anywhere at all.
+   */
+  private frontier(): Vec2 | null {
+    const nav = this.studentNav;
+    const p = this.player.pos;
+    const start = worldToTile(TILE_SIZE, p.x, p.y);
+    const known = (col: number, row: number) => this.explored.has(col, row);
+    const indoors = (col: number, row: number) => roomAt(this.level, col, row)?.kind !== 'exterior';
+    const edge =
+      nearestFrontier(nav.cols, nav.rows, start, nav.passable, known, indoors) ??
+      nearestFrontier(nav.cols, nav.rows, start, nav.passable, known);
+    return edge && tileCenter(TILE_SIZE, edge.col, edge.row);
+  }
+
   /** Leave early. Unsold scrap is lost, earnings are kept. */
   clockOut(): void {
     if (this.status === 'running') this.end('clockOut');
@@ -525,12 +644,7 @@ export class ShiftSession {
       const doorBox = tileBox(TILE_SIZE, d.tile.col, d.tile.row);
       if (!near(doorBox)) continue;
       const doorPos = boxCenter(doorBox);
-      const unmet = d.security
-        ? unmetRequirement(
-            { gear: { keys: 2 } },
-            { level: this.workerLevel, gearTiers: this.stats.gearTiers },
-          )
-        : null;
+      const unmet = this.doorNeeds(d);
       candidates.push({
         kind: 'door',
         id: d.id,
@@ -1217,6 +1331,13 @@ export class ShiftSession {
       xp: this.xpEarned,
       inventory: { ...this.inventory },
       boost: p.boost,
+      goal: this.goalSnapshot(),
     };
+  }
+
+  private goalSnapshot(): ShiftSnapshot['goal'] {
+    const { goal, route } = this.guidance();
+    const steps = route.length ? Math.round(routeLength(route) / TILE_SIZE) : null;
+    return { kind: goal.kind, text: goal.text, steps };
   }
 }

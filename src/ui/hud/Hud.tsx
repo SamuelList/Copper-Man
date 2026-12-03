@@ -6,12 +6,14 @@ import { useEffect, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Kbd } from '../components';
 import { clock, css, money, units } from '../format';
+import { GoalChip } from './GoalChip';
 import {
   LOW_TIME,
   lightLabel,
   useBag,
   useDetection,
   useFirstPerson,
+  useGoal,
   useLight,
   useShiftClock,
   useStatus,
@@ -345,10 +347,11 @@ function EndBanner() {
 export function Hud() {
   const touch = useTouch();
   const firstPerson = useFirstPerson();
+  const guided = useGoal() !== null;
   if (touch) {
     // Phones: a slim bar on top and thumb controls below, so the school gets the screen.
     return (
-      <div className={styles.hud} data-testid="hud" data-touch>
+      <div className={styles.hud} data-testid="hud" data-touch data-guided={guided}>
         {firstPerson && <Crosshair />}
         <TouchBar />
         <Toasts />
@@ -366,6 +369,7 @@ export function Hud() {
       {firstPerson && <LookHint />}
       <div className={styles.topLeft}>
         <TimerCard />
+        <GoalChip />
       </div>
       <div className={styles.topCenter}>
         <DetectionCard />

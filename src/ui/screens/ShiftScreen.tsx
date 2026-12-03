@@ -9,7 +9,8 @@ import { useSettings } from '@state/settingsStore';
 import { useShiftStore } from '@state/shiftStore';
 import { useCallback, useState } from 'react';
 import { Button, Kbd, Panel } from '../components';
-import { LookSpeedSwitch, ViewSwitch } from '../components/ViewSwitch';
+import { SettingsList } from '../components/Settings';
+import { ViewSwitch } from '../components/ViewSwitch';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { Hud } from '../hud/Hud';
 import styles from './screens.module.css';
@@ -19,6 +20,23 @@ function PauseOverlay() {
   const controller = useShiftStore((s) => s.controller);
   const touch = useInputMode((s) => s.mode === 'touch');
   const firstPerson = useSettings((s) => s.view === 'fps');
+  const leftHanded = useSettings((s) => s.handed === 'left');
+  const [settings, setSettings] = useState(false);
+  if (settings) {
+    return (
+      <div className={styles.overlay} role="dialog" aria-label="Settings">
+        <Panel className={styles.pauseBox}>
+          <h2 className={styles.heading}>Settings</h2>
+          <ViewSwitch fill />
+          <SettingsList touch={touch} />
+          <Button variant="primary" onClick={() => setSettings(false)} autoFocus>
+            Back
+          </Button>
+        </Panel>
+      </div>
+    );
+  }
+  const [stickSide, lookSide] = leftHanded ? ['right', 'left'] : ['left', 'right'];
   return (
     <div className={styles.overlay} role="dialog" aria-label="Paused">
       <Panel className={styles.pauseBox}>
@@ -26,6 +44,7 @@ function PauseOverlay() {
         <Button variant="primary" onClick={() => setPaused(false)} autoFocus>
           Resume
         </Button>
+        <Button onClick={() => setSettings(true)}>Settings</Button>
         <Button
           variant="danger"
           onClick={() => {
@@ -36,12 +55,11 @@ function PauseOverlay() {
           Clock out early
         </Button>
         <ViewSwitch fill />
-        {firstPerson && <LookSpeedSwitch fill />}
         {touch ? (
           <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem', margin: 0 }}>
-            Drag on the left to walk. Hold 🏃 to sprint and ✋ to scrap, unlock and sell. Tap
-            gadgets to use them.
-            {firstPerson && ' Drag on the right to look around.'}
+            Drag on the {stickSide} to walk. Hold 🏃 to sprint and ✋ to scrap, unlock and sell, or
+            tap them and they stay on by themselves. Tap gadgets to use them.
+            {firstPerson && ` Drag on the ${lookSide} to look around.`}
           </p>
         ) : (
           <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem', margin: 0 }}>
@@ -113,6 +131,8 @@ export function ShiftScreen() {
       day: career.day,
       warnings: career.warnings,
       seed: randomSeed(),
+      // (Read once: changing the pace mid-shift waits for the next one.)
+      easygoing: useSettings.getState().pace === 'easygoing',
     };
   });
 

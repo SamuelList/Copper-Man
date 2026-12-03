@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { cycleLength } from './gait';
 import { OVERLAY_LAYER } from './layers';
-import { applyLook, EYE_HEIGHT, headBob, lookBasis, verticalFov, type Look } from './lookMath';
+import {
+  applyLook,
+  easeLook,
+  EYE_HEIGHT,
+  headBob,
+  lookBasis,
+  verticalFov,
+  type Look,
+} from './lookMath';
 
 /** Extra field of view at a full sprint, degrees. */
 const SPRINT_FOV = 7;
@@ -72,6 +80,11 @@ export class FirstPersonCamera {
   /** Turn by `dx` radians to the right and `dy` radians up. */
   turn(dx: number, dy: number) {
     this.look = applyLook(this.look, dx, dy);
+  }
+
+  /** Turn part of the way (`amount` 0..1) toward another look. */
+  ease(to: Look, amount: number) {
+    this.look = easeLook(this.look, to, amount);
   }
 
   resize(width: number, height: number) {

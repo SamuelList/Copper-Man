@@ -1,5 +1,7 @@
 import { BALANCE, TILE_SIZE } from '../content/balance';
 import { SCHOOL_LEVEL } from '../level/levels/school';
+import { tileCenter, worldToTile } from '../level/grid';
+import { encodeExplored } from '../systems/exploration';
 import { input, testLevel } from '../test/helpers';
 import { ShiftSession } from './ShiftSession';
 import type { PlayerInput, ShiftConfig, ShiftEvents } from './types';
@@ -718,5 +720,218 @@ describe('ShiftSession: the head custodian and wet floors', () => {
     };
     expect(walkAcrossWetFloor([])).toMatchObject({ mode: 'investigate', focus: 'noise' });
     expect(walkAcrossWetFloor(['soft-steps', 'rubber-soles']).mode).toBe('inspect');
+  });
+});
+
+describe('ShiftSession: the guide (what to do next)', () => {
+  // A fountain (F) by the spawn, a radiator (R) at the far end, and a toilet (T) shut in a
+  // room behind a locked door.
+  const GUIDE = [
+    '################',
+    '#V.F.....R.#T.1#',
+    '#VP........L..2#',
+    '#Z.........#...#',
+    '################',
+  ];
+  const guided = (overrides: Partial<ShiftConfig> = {}) =>
+    new ShiftSession({
+      level: testLevel(GUIDE),
+      characterId: 'dalton',
+      ownedUpgrades: [],
+      day: 1,
+      warnings: 0,
+      seed: 5,
+      durationSeconds: 300,
+      ...overrides,
+    });
+  /** Stand somewhere, and take a moment to look around (the guide only knows what you've seen). */
+  const standAt = (s: ShiftSession, x: number, y: number) => {
+    s.player.pos = { x: x * TILE_SIZE, y: y * TILE_SIZE };
+    hold(s, BALANCE.guidance.refreshSeconds + 0.1, input());
+  };
+
+  it('points at the nearest fixture you could strip, with the walk to it', () => {
+    const s = guided();
+    standAt(s, 2.5, 2.5);
+    const { goal, route } = s.guidance();
+    expect(goal.kind).toBe('scrap');
+    expect(goal.text).toBe('Scrap the Drinking Fountain');
+    const fountain = s.fixtures.find((f) => f.def.id === 'drinking-fountain')!;
+    expect(goal.target).toEqual(fountain.pos);
+    // From your feet to the fountain itself.
+    expect(route[0]).toEqual(s.player.pos);
+    expect(route.at(-1)).toEqual(fountain.pos);
+    // Straight there: no tile in between.
+    expect(route).toHaveLength(2);
+    expect(s.getSnapshot().goal).toEqual({ kind: 'scrap', text: goal.text, steps: 2 });
+  });
+
+  it('moves on to the next one while the first recharges', () => {
+    const s = guided();
+    standAtFountain(s);
+    hold(s, 6, input({ interact: true }));
+    expect(s.fixtures.find((f) => f.def.id === 'drinking-fountain')!.rechargeLeft).toBeGreaterThan(
+      0,
+    );
+    standAt(s, 2.5, 2.5);
+    expect(s.guidance().goal.text).toBe('Scrap the Radiator');
+    expect(s.getSnapshot().goal.steps).toBeGreaterThan(4);
+  });
+
+  it("doesn't know about what you haven't seen, or lead you through a locked door", () => {
+    const s = guided();
+    standAt(s, 2.5, 2.5);
+    const toilet = s.fixtures.find((f) => f.def.id === 'toilet')!;
+    expect(s.explored.has(toilet.tile.col, toilet.tile.row)).toBe(false);
+    for (const f of s.fixtures) if (f.def.id !== 'toilet') f.rechargeLeft = 100;
+    standAt(s, 2.5, 2.5);
+    // Everything in the open has been seen and stripped: the door is what's left to try.
+    const door = s.doors.find((d) => d.locked)!;
+    expect(s.guidance().goal).toEqual({
+      kind: 'door',
+      text: 'Unlock a door',
+      target: tileCenter(TILE_SIZE, door.tile.col, door.tile.row),
+    });
+    expect(s.guidance().route.at(-1)).toEqual(tileCenter(TILE_SIZE, door.tile.col, door.tile.row));
+    // Seen through the door, once it's open, the toilet is the next job.
+    s.player.pos = { x: 10.5 * TILE_SIZE, y: 2.5 * TILE_SIZE };
+    hold(s, 0.1, input());
+    hold(s, 30, input({ interact: true }));
+    expect(door.locked).toBe(false);
+    standAt(s, 12.5, 2.5);
+    expect(s.guidance().goal.text).toBe('Scrap the Toilet');
+  });
+
+  it('leads to the edge of what you have seen when there is nothing known to strip', () => {
+    // A corridor that turns a corner: from the spawn the far leg is out of sight.
+    const BEND = [
+      '##########',
+      '#VP....#F#',
+      '#V####.#.#',
+      '#Z####...#',
+      '#12#######',
+      '##########',
+    ];
+    const s = guided({ level: testLevel(BEND) });
+    standAt(s, 2.5, 1.5);
+    const fountain = s.fixtures.find((f) => f.def.id === 'drinking-fountain')!;
+    expect(s.explored.has(fountain.tile.col, fountain.tile.row)).toBe(false);
+    const { goal, route } = s.guidance();
+    expect(goal.kind).toBe('explore');
+    expect(goal.text).toBe('Look for more to scrap');
+    // Somewhere you've seen, on the way to what you haven't.
+    const edge = worldToTile(TILE_SIZE, goal.target!.x, goal.target!.y);
+    expect(s.explored.has(edge.col, edge.row)).toBe(true);
+    expect(route.at(-1)).toEqual(goal.target);
+    for (const point of route) {
+      const t = worldToTile(TILE_SIZE, point.x, point.y);
+      expect(s.explored.has(t.col, t.row)).toBe(true);
+    }
+    // Following it round the corner finds the fountain.
+    standAt(s, 6.5, 3.5);
+    standAt(s, 8.5, 3.5);
+    expect(s.guidance().goal.text).toBe('Scrap the Drinking Fountain');
+  });
+
+  it('only leads you by way of what you have seen', () => {
+    const level = testLevel(GUIDE);
+    const seenAllBut = (hidden: [number, number][]) => {
+      const bits = new Uint8Array(level.cols * level.rows).fill(1);
+      for (const [col, row] of hidden) bits[row * level.cols + col] = 0;
+      return encodeExplored(bits);
+    };
+    /** What the guide says before the worker has had a look for themselves. */
+    const firstThought = (explored: string) => {
+      const s = guided({ level, explored });
+      s.fixtures.find((f) => f.def.id === 'drinking-fountain')!.rechargeLeft = 100;
+      return s.guidance();
+    };
+    const tileOf = (p: { x: number; y: number }) => worldToTile(TILE_SIZE, p.x, p.y);
+    // A gap in what you've seen, across the top of the room: the walk goes round it.
+    const round = firstThought(
+      seenAllBut([
+        [6, 1],
+        [6, 2],
+      ]),
+    );
+    expect(round.goal.text).toBe('Scrap the Radiator');
+    expect(round.route.map(tileOf)).toContainEqual({ col: 6, row: 3 });
+    // Unseen from wall to wall: as far as you know there's no way across, so go and look.
+    const blocked = firstThought(
+      seenAllBut([
+        [6, 1],
+        [6, 2],
+        [6, 3],
+      ]),
+    );
+    expect(blocked.goal.kind).toBe('explore');
+    expect(tileOf(blocked.goal.target!).col).toBe(5);
+  });
+
+  it('sends a full bag to the van, by a route that ends there', () => {
+    const s = guided();
+    standAt(s, 8.5, 2.5);
+    const full = createFullBag(s);
+    expect(full).toBe(true);
+    hold(s, BALANCE.guidance.refreshSeconds + 0.1, input());
+    const { goal, route } = s.guidance();
+    expect(goal.kind).toBe('sell');
+    expect(goal.text).toBe('Bag full: sell at the van');
+    // The nearer of the van's two tiles.
+    expect(route.at(-1)).toEqual({ x: 1.5 * TILE_SIZE, y: 2.5 * TILE_SIZE });
+    expect(route.length).toBeGreaterThan(3);
+  });
+
+  it('says to get out of sight while Mr. Gravy is after you', () => {
+    const s = guided();
+    standAt(s, 2.5, 2.5);
+    s.boss.mode = 'chase';
+    hold(s, BALANCE.guidance.refreshSeconds + 0.05, input());
+    expect(s.getSnapshot().goal).toEqual({ kind: 'hide', text: 'Get out of sight!', steps: null });
+  });
+
+  it('only looks again every so often, however often it is asked', () => {
+    const s = guided();
+    standAt(s, 2.5, 2.5);
+    const first = s.guidance();
+    s.tick(1 / 60, input());
+    expect(s.guidance()).toBe(first);
+    hold(s, BALANCE.guidance.refreshSeconds, input());
+    expect(s.guidance()).not.toBe(first);
+  });
+});
+
+/** Fill the bag to the brim (as if by scrapping); true if it took. */
+function createFullBag(s: ShiftSession): boolean {
+  const { bag } = s.getSnapshot();
+  (s as unknown as { bag: typeof bag }).bag = {
+    capacity: bag.capacity,
+    contents: { ...bag.contents, copper: bag.capacity },
+  };
+  return s.getSnapshot().bag.contents.copper === bag.capacity;
+}
+
+describe('ShiftSession: the easygoing pace', () => {
+  it('makes everyone slower to notice and gives a longer shift', () => {
+    const config = {
+      level: testLevel(MAP),
+      characterId: 'dalton',
+      ownedUpgrades: [],
+      day: 1,
+      warnings: 0,
+      seed: 42,
+    };
+    const standard = new ShiftSession(config);
+    const easy = new ShiftSession({ ...config, easygoing: true });
+    expect(easy.stats.noticeMult).toBeCloseTo(
+      standard.stats.noticeMult * BALANCE.easygoing.noticeMult,
+    );
+    expect(easy.stats.decayMult).toBeCloseTo(
+      standard.stats.decayMult * BALANCE.easygoing.decayMult,
+    );
+    expect(easy.duration).toBe(standard.duration + BALANCE.easygoing.shiftBonusSeconds);
+    // Nothing else about the worker changes.
+    expect(easy.stats.walkSpeed).toBe(standard.stats.walkSpeed);
+    expect(easy.stats.bagCapacity).toBe(standard.stats.bagCapacity);
   });
 });

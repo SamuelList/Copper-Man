@@ -3,11 +3,21 @@ import { BALANCE } from '@core/content/balance';
 import type { ShiftSnapshot } from '@core/session/types';
 import { useAppStore } from '@state/appStore';
 import { initialCareer, useCareerStore } from '@state/careerStore';
+import { guideArrow } from '@state/guidance';
 import { useInputMode } from '@state/inputMode';
 import { useSettings } from '@state/settingsStore';
 import { useShiftStore } from '@state/shiftStore';
 import { virtualInput } from '@state/virtualInput';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
+import { SettingsList } from './components/Settings';
 import { LookSpeedSwitch, ViewSwitch } from './components/ViewSwitch';
 import { Hud } from './hud/Hud';
 import { CharacterSelectScreen } from './screens/CharacterSelectScreen';
@@ -19,10 +29,41 @@ beforeEach(() => {
   useAppStore.setState({ screen: 'title', shiftNonce: 0 });
   useShiftStore.getState().reset();
   useInputMode.setState({ mode: 'keyboard', mouseLook: false });
-  useSettings.setState({ view: 'iso', lookSpeed: 'normal' });
+  useSettings.setState({
+    view: 'iso',
+    lookSpeed: 'normal',
+    guide: true,
+    aimAssist: true,
+    pace: 'standard',
+    handed: 'right',
+  });
   virtualInput.reset();
+  guideArrow.angle = null;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+/** A finger going down on, or coming off, a button at a given moment (ms). */
+const finger = (
+  type: 'pointerDown' | 'pointerUp' | 'pointerCancel',
+  on: HTMLElement,
+  at: number,
+) => {
+  const event = createEvent[type](on, { pointerId: 4 });
+  Object.defineProperty(event, 'timeStamp', { value: at });
+  fireEvent(on, event);
+  // (The browser reports the capture gone after every lift.)
+  if (type !== 'pointerDown') fireEvent.lostPointerCapture(on, { pointerId: 4 });
+};
+
+/** Let the page draw a frame or two (what follows the game frame by frame catches up). */
+const frames = async (count = 2) => {
+  for (let i = 0; i < count; i++) {
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  }
+};
 
 describe('CharacterSelectScreen', () => {
   it('lists the crew and hires the chosen worker', () => {
@@ -192,6 +233,7 @@ describe('Hud', () => {
     xp: 40,
     inventory: { 'energy-drink': 2 },
     boost: 0,
+    goal: { kind: 'scrap', text: 'Scrap the Wall Heater', steps: 3 },
   };
 
   it('renders the shift snapshot (board example: bag 2, holding 0.25, left 1.75)', () => {
@@ -232,16 +274,128 @@ describe('Hud', () => {
 
     // Sprint is a button you hold (not the edge of the stick).
     const sprint = screen.getByRole('button', { name: 'Sprint' });
-    fireEvent.pointerDown(sprint);
+    finger('pointerDown', sprint, 1000);
     expect(virtualInput.sprint).toBe(true);
-    fireEvent.pointerUp(sprint);
+    finger('pointerUp', sprint, 1900);
     expect(virtualInput.sprint).toBe(false);
+    expect(virtualInput.down('sprint')).toBe(false);
 
     const interact = screen.getByTestId('touch-interact');
-    fireEvent.pointerDown(interact);
+    expect(interact).toHaveAccessibleName(/^Scrap: hold/);
+    finger('pointerDown', interact, 2000);
     expect(virtualInput.interact).toBe(true);
-    fireEvent.pointerUp(interact);
+    finger('pointerUp', interact, 3000);
     expect(virtualInput.interact).toBe(false);
+    expect(virtualInput.down('interact')).toBe(false);
+  });
+
+  it('keeps a tapped button down, so that thumb is free to look around', () => {
+    useInputMode.setState({ mode: 'touch' });
+    render(<Hud />);
+    act(() => useShiftStore.getState().setSnapshot(snapshot));
+    const sprint = screen.getByRole('button', { name: 'Sprint' });
+    let now = 1000;
+    const tap = (button: HTMLElement) => {
+      finger('pointerDown', button, (now += 1000));
+      finger('pointerUp', button, (now += 90));
+    };
+
+    // A tap: the thumb is off it, and it's still on.
+    tap(sprint);
+    expect(virtualInput.sprint).toBe(false);
+    expect(virtualInput.down('sprint')).toBe(true);
+    expect(sprint).toHaveAttribute('data-kept', 'true');
+    expect(sprint).toHaveAttribute('aria-pressed', 'true');
+    // Another tap turns it off.
+    tap(sprint);
+    expect(virtualInput.down('sprint')).toBe(false);
+    expect(sprint).toHaveAttribute('data-kept', 'false');
+
+    // A hold on a button that's staying down ends it when the thumb lifts.
+    tap(sprint);
+    finger('pointerDown', sprint, (now += 1000));
+    expect(virtualInput.down('sprint')).toBe(true);
+    finger('pointerUp', sprint, (now += 800));
+    expect(virtualInput.down('sprint')).toBe(false);
+
+    // The game lets go of it too (the job's done, you've stopped), and the button shows it.
+    const interact = screen.getByTestId('touch-interact');
+    tap(interact);
+    expect(virtualInput.down('interact')).toBe(true);
+    expect(interact).toHaveAttribute('data-kept', 'true');
+    act(() => virtualInput.keep('interact', false));
+    expect(interact).toHaveAttribute('data-kept', 'false');
+
+    // A press that's cut short (a call comes in) is not a tap.
+    finger('pointerDown', sprint, (now += 1000));
+    finger('pointerCancel', sprint, (now += 50));
+    expect(virtualInput.sprint).toBe(false);
+    expect(virtualInput.down('sprint')).toBe(false);
+  });
+
+  it('puts the buttons under the left thumb for the left-handed', () => {
+    useInputMode.setState({ mode: 'touch' });
+    render(<Hud />);
+    act(() => useShiftStore.getState().setSnapshot(snapshot));
+    expect(screen.getByTestId('touch-controls')).toHaveAttribute('data-handed', 'right');
+    act(() => useSettings.getState().change({ handed: 'left' }));
+    expect(screen.getByTestId('touch-controls')).toHaveAttribute('data-handed', 'left');
+  });
+
+  it('says what to do next and points the way, unless the guide is off', async () => {
+    render(<Hud />);
+    act(() => useShiftStore.getState().setSnapshot(snapshot));
+    const chip = screen.getByTestId('goal');
+    expect(chip).toHaveTextContent('Scrap the Wall Heater');
+    expect(chip).toHaveTextContent('3 steps');
+    expect(chip).toHaveAttribute('data-kind', 'scrap');
+    // Nowhere to point yet: a dot. Then the game says which way, and the arrow turns to it.
+    const arrow = chip.firstElementChild as HTMLElement;
+    expect(arrow).toHaveAttribute('data-pointing', 'false');
+    guideArrow.angle = Math.PI / 2;
+    await frames();
+    expect(arrow).toHaveAttribute('data-pointing', 'true');
+    expect(arrow.style.transform).toBe('rotate(1.571rad)');
+    // Across the back it swings the short way: on past half a turn, not back through zero.
+    guideArrow.angle = Math.PI - 0.1;
+    await frames();
+    guideArrow.angle = -Math.PI + 0.1;
+    await frames();
+    expect(arrow.style.transform).toBe('rotate(3.242rad)');
+
+    // One step, no steps, and somewhere that isn't a place.
+    act(() =>
+      useShiftStore.getState().setSnapshot({
+        ...snapshot,
+        goal: { kind: 'hide', text: 'Get out of sight!', steps: null },
+      }),
+    );
+    expect(screen.getByTestId('goal')).toHaveTextContent(/^Get out of sight!$/);
+    expect(screen.getByTestId('goal')).toHaveAttribute('data-kind', 'hide');
+    act(() =>
+      useShiftStore
+        .getState()
+        .setSnapshot({ ...snapshot, goal: { kind: 'sell', text: 'Sell at the van', steps: 1 } }),
+    );
+    expect(screen.getByTestId('goal')).toHaveTextContent('1 step');
+    expect(screen.getByTestId('goal')).not.toHaveTextContent('1 steps');
+
+    act(() => useSettings.getState().change({ guide: false }));
+    expect(screen.queryByTestId('goal')).not.toBeInTheDocument();
+  });
+
+  it('gives the guide a row of its own on a phone, and moves messages down to make room', () => {
+    useInputMode.setState({ mode: 'touch' });
+    render(<Hud />);
+    act(() => useShiftStore.getState().setSnapshot(snapshot));
+    expect(screen.getByTestId('touch-bar')).toContainElement(screen.getByTestId('goal'));
+    expect(screen.getByTestId('hud')).toHaveAttribute('data-guided', 'true');
+    act(() => useSettings.getState().change({ guide: false }));
+    expect(screen.getByTestId('hud')).toHaveAttribute('data-guided', 'false');
+    // The shift is over: nothing left to suggest.
+    act(() => useSettings.getState().change({ guide: true }));
+    act(() => useShiftStore.getState().setSnapshot({ ...snapshot, status: 'ended' }));
+    expect(screen.queryByTestId('goal')).not.toBeInTheDocument();
   });
 
   it('switches to first person and back from the HUD', () => {
@@ -361,6 +515,39 @@ describe('LookSpeedSwitch', () => {
     expect(useSettings.getState().lookSpeed).toBe('fast');
     expect(screen.getByRole('radio', { name: 'Fast' })).toBeChecked();
     expect(screen.getByRole('radiogroup', { name: 'Look speed' })).toBeInTheDocument();
+  });
+});
+
+describe('SettingsList', () => {
+  const option = (group: string, name: string) =>
+    within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name });
+  const choose = (group: string, name: string) => fireEvent.click(option(group, name));
+
+  it('turns the guide off and picks an easygoing pace', () => {
+    render(<SettingsList touch={false} />);
+    choose('Guide', 'Off');
+    expect(useSettings.getState().guide).toBe(false);
+    choose('Guide', 'On');
+    expect(useSettings.getState().guide).toBe(true);
+    choose('Pace', 'Easygoing');
+    expect(useSettings.getState().pace).toBe('easygoing');
+    // Nothing here for a view you aren't using or a screen you aren't touching.
+    expect(screen.queryByRole('radiogroup', { name: 'Aim assist' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Look speed' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Buttons' })).not.toBeInTheDocument();
+  });
+
+  it('has the first-person options in first person, and the hand on a touch screen', () => {
+    useSettings.setState({ view: 'fps' });
+    render(<SettingsList touch />);
+    choose('Aim assist', 'Off');
+    expect(useSettings.getState().aimAssist).toBe(false);
+    choose('Look speed', 'Slow');
+    expect(useSettings.getState().lookSpeed).toBe('slow');
+    choose('Buttons', 'Left');
+    expect(useSettings.getState().handed).toBe('left');
+    expect(option('Buttons', 'Left')).toBeChecked();
+    expect(option('Buttons', 'Right')).not.toBeChecked();
   });
 });
 

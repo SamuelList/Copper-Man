@@ -532,10 +532,19 @@
   margin-top: 4px;
 }
 
+/* The guide's chip has a row of its own under the bar: messages drop in below that. */
+.hud[data-touch][data-guided='true'] .toasts {
+  top: calc(max(6px, var(--safe-top)) + 74px);
+}
+
 /* Portrait: the thumbs take the bottom, so the prompt sits above them. */
 @media (max-width: 560px) {
   .hud[data-touch] .toasts {
     top: calc(max(6px, var(--safe-top)) + 74px);
+  }
+
+  .hud[data-touch][data-guided='true'] .toasts {
+    top: calc(max(6px, var(--safe-top)) + 110px);
   }
 
   .hud[data-touch] .bottomCenter {

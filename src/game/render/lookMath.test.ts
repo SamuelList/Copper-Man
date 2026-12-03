@@ -1,9 +1,12 @@
 import {
   applyLook,
   bearingTo,
+  easeLook,
+  EYE_HEIGHT,
   headBob,
   horizontalFov,
   lookBasis,
+  lookToward,
   MAX_PITCH,
   verticalFov,
 } from './lookMath';
@@ -42,6 +45,47 @@ describe('first-person look math', () => {
     // Turn to face it and it's dead ahead again.
     expect(bearingTo(eye, Math.PI / 2, { x: 100, y: 200 })).toBeCloseTo(0);
     expect(bearingTo(eye, Math.PI * 0.9, { x: 0, y: 100 })).toBeCloseTo(Math.PI * 0.1);
+  });
+
+  it('faces what you start working on', () => {
+    const eye = { x: 4, y: 4 };
+    // Something to the south, at eye level: turn to it, look level.
+    const level = lookToward(eye, { x: 4, y: 6 }, EYE_HEIGHT);
+    expect(level.yaw).toBeCloseTo(Math.PI / 2);
+    expect(level.pitch).toBeCloseTo(0);
+    expect(bearingTo(eye, level.yaw, { x: 4, y: 6 })).toBeCloseTo(0);
+    // Lower down, it's a look down; higher up, a look up.
+    expect(lookToward(eye, { x: 6, y: 4 }, 0.4).pitch).toBeLessThan(-0.2);
+    expect(lookToward(eye, { x: 6, y: 4 }, 1.4).pitch).toBeGreaterThan(0.2);
+    // The further off it is, the less the head tips.
+    expect(Math.abs(lookToward(eye, { x: 9, y: 4 }, 0.4).pitch)).toBeLessThan(
+      Math.abs(lookToward(eye, { x: 5, y: 4 }, 0.4).pitch),
+    );
+  });
+
+  it("doesn't stare at its own feet, or spin on the spot, when right on top of something", () => {
+    const eye = { x: 4, y: 4 };
+    const onTop = lookToward(eye, { x: 4, y: 4 }, 0, 1.2);
+    expect(onTop.yaw).toBe(1.2);
+    expect(onTop.pitch).toBeGreaterThan(-0.7);
+    expect(lookToward(eye, { x: 4.05, y: 4 }, 0).pitch).toBe(onTop.pitch);
+  });
+
+  it('eases toward a look the short way round', () => {
+    const from = { yaw: Math.PI - 0.2, pitch: 0.3 };
+    const to = { yaw: -Math.PI + 0.2, pitch: -0.1 };
+    const half = easeLook(from, to, 0.5);
+    // Across the back (through PI), not the long way round through zero.
+    expect(Math.abs(half.yaw)).toBeCloseTo(Math.PI);
+    expect(half.pitch).toBeCloseTo(0.1);
+    expect(easeLook(from, to, 0)).toEqual(from);
+    expect(easeLook(from, to, 1).yaw).toBeCloseTo(to.yaw);
+    expect(easeLook(from, to, 7).pitch).toBeCloseTo(to.pitch);
+    // Over a few frames it settles on the target.
+    let look = from;
+    for (let i = 0; i < 60; i++) look = easeLook(look, to, 0.12);
+    expect(look.yaw).toBeCloseTo(to.yaw, 2);
+    expect(look.pitch).toBeCloseTo(to.pitch, 2);
   });
 
   it('keeps the field of view sensible on any screen', () => {

@@ -203,3 +203,44 @@
   color: var(--text);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.35);
 }
+
+/* ---- A list of settings: what each is on the left, the choice on the right ---- */
+
+.tabsCompact {
+  flex: none;
+  width: auto;
+}
+
+.tabsCompact .tab {
+  flex: none;
+  min-width: 3.4rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.settings {
+  display: grid;
+  gap: 0.6rem;
+  width: min(34rem, 100%);
+  text-align: left;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+}
+
+.settingText {
+  display: grid;
+  gap: 0.1rem;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.settingText span {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  line-height: 1.3;
+}

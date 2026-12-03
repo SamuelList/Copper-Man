@@ -201,10 +201,24 @@
   margin-bottom: 2px;
 }
 
-.sprint[data-held='true'] {
+.sprint[data-held='true'],
+.sprint[data-kept='true'] {
   box-shadow:
     0 0 0 2px var(--warn),
     0 0 18px rgb(255 183 77 / 0.5);
+}
+
+/* Tapped to stay down: a pip on the rim says it's on without a thumb. */
+.btn[data-kept='true']::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ring, var(--copper-bright));
+  box-shadow: 0 0 0 2px rgb(10 12 16 / 0.85);
 }
 
 .sprint[data-empty='true'] .icon {
@@ -232,6 +246,38 @@
   box-shadow:
     0 0 0 2px var(--copper),
     0 0 22px rgb(240 160 75 / 0.45);
+}
+
+.interact[data-kept='true'] {
+  box-shadow:
+    0 0 0 3px var(--copper-bright),
+    0 0 26px rgb(240 160 75 / 0.65);
+}
+
+/* ---- Left-handed: the stick under the right thumb, the buttons under the left ---- */
+
+.touch[data-handed='left'] .stickZone {
+  left: auto;
+  right: 0;
+}
+
+.touch[data-handed='left'] .lookZone {
+  right: auto;
+  left: 0;
+}
+
+.touch[data-handed='left'] .stickBase {
+  left: calc(100% - max(16px, var(--safe-right)) - 56px);
+}
+
+.touch[data-handed='left'] .actions {
+  right: auto;
+  left: max(12px, var(--safe-left));
+  align-items: flex-start;
+}
+
+.touch[data-handed='left'] .cluster {
+  flex-direction: row-reverse;
 }
 
 /* ---- Gadgets (also used on desktop, bottom right) ---- */

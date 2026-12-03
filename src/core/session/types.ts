@@ -1,5 +1,6 @@
 import type { BossMode, BossRemark } from '../ai/bossBrain';
 import type { LevelDef } from '../level/types';
+import type { Goal, GoalKind } from '../systems/guidance';
 import type { ScrapQuality } from '../systems/scrapping';
 import type { Bag, BagContents, Box, FixtureDef, MetalId, TilePos, Vec2 } from '../model/types';
 
@@ -20,6 +21,18 @@ export interface ShiftConfig {
   workerLevel?: number;
   /** Tiles already explored on this level (see systems/exploration). */
   explored?: string;
+  /** Play at the easygoing pace (BALANCE.easygoing). */
+  easygoing?: boolean;
+}
+
+/** What to do next, and the walk there (see systems/guidance). */
+export interface Guidance {
+  goal: Goal;
+  /**
+   * The way to the goal from where the worker stands (map pixels, starting at their feet).
+   * Empty when the goal isn't a place, or there's no way to it.
+   */
+  route: Vec2[];
 }
 
 /** One frame of player intent, produced by whatever input device is in use. */
@@ -233,4 +246,6 @@ export interface ShiftSnapshot {
   inventory: Record<string, number>;
   /** Seconds of free sprint left from an energy drink. */
   boost: number;
+  /** What the guide suggests doing next, and how many tiles' walk it is (if it's a place). */
+  goal: { kind: GoalKind; text: string; steps: number | null };
 }

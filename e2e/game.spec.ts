@@ -115,9 +115,19 @@ test('a full day: hire, sneak, sprint, sell, clock out, shop, next day', async (
   ).toBeLessThan(2.5);
   await expect(page.getByTestId('visibility')).toContainText(/Bright|Dim|Dark/);
 
-  // Pause and resume with Esc / the overlay.
+  // The guide says what to do next (something it can see from the van: nothing's been found yet).
+  await expect(page.getByTestId('goal')).toContainText(/Scrap the|Look for more/);
+
+  // Pause and resume with Esc / the overlay. The settings are in there: the guide goes off.
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'Paused' })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const guide = page.getByRole('radiogroup', { name: 'Guide' });
+  await guide.getByRole('radio', { name: 'Off' }).click();
+  await expect(page.getByTestId('goal')).toBeHidden();
+  await guide.getByRole('radio', { name: 'On' }).click();
+  await expect(page.getByTestId('goal')).toBeVisible();
+  await page.getByRole('button', { name: 'Back' }).click();
   await page.getByRole('button', { name: 'Resume' }).click();
   await expect(page.getByRole('dialog', { name: 'Paused' })).toBeHidden();
 

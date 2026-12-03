@@ -79,6 +79,25 @@ export const BALANCE = {
   coworker: {
     wakeSeconds: 1.2,
   },
+  /** The guide that says what to do next (systems/guidance). */
+  guidance: {
+    /** Seconds between fresh looks at what's worth doing. */
+    refreshSeconds: 0.5,
+    /** With less than this on the clock, whatever is in the bag should go to the van. */
+    lastCallSeconds: 40,
+    /** How many of the nearest fixtures (as the crow flies) are measured by walking distance. */
+    shortlist: 5,
+  },
+  /**
+   * The easygoing pace, for players who want the school without the pressure: everyone is
+   * slower to notice and quicker to forget, and the shift runs a little longer. Folded in like
+   * a piece of gear (see deriveStats).
+   */
+  easygoing: {
+    noticeMult: 0.7,
+    decayMult: 1.4,
+    shiftBonusSeconds: 45,
+  },
   npc: {
     walkSpeed: stat({ 1: 55, 2: 78, 3: 100 }),
     turnRate: Math.PI * 2.5,

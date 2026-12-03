@@ -4,10 +4,13 @@ import type { Vec2 } from '@core/model/types';
 import { ShiftSession } from '@core/session/ShiftSession';
 import type { ShiftConfig, ShiftSummary } from '@core/session/types';
 import { bagTotal } from '@core/systems/bag';
+import { marksAlong, progressAlong, type GoalKind } from '@core/systems/guidance';
 import { displayRate } from '@state/displayRate';
+import { guideArrow } from '@state/guidance';
 import { bossLine, custodianLine } from '@state/messages';
 import { useSettings, type ViewMode } from '@state/settingsStore';
 import { useShiftStore } from '@state/shiftStore';
+import { virtualInput } from '@state/virtualInput';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { connectSession, type SessionBridge } from './bridge';
@@ -25,8 +28,10 @@ import { toWorld } from './render/coords';
 import { FirstPersonCamera } from './render/firstPersonCamera';
 import { FloorMirror } from './render/floorMirror';
 import { FogOfWar } from './render/fogOfWar';
+import { GoalBeacon, GuideTrail, ScrapGlints, TRAIL_STYLES } from './render/guide';
 import { Hands } from './render/hands';
 import { IsoCamera } from './render/isoCamera';
+import { bearingTo, lookToward } from './render/lookMath';
 import { eyeAdaptation, LOOKS, type ViewLook } from './render/looks';
 import {
   Dial,
@@ -111,6 +116,36 @@ const TARGET_FRAME = {
   van: { y: 0.7, size: 1 },
   coworker: { y: 0.4, size: 0.62 },
 } as const;
+/**
+ * Aim assist: starting work on something turns you to face it, over about this long (seconds)
+ * and this briskly (per second). Turning the view yourself calls it off.
+ */
+const AIM_SECONDS = 0.7;
+const AIM_RATE = 9;
+/** A turn smaller than this in a frame (radians) is a resting hand, not a look around. */
+const AIM_FREE = 0.0015;
+/** The guide's arrow points at the route this far ahead of you, pixels. */
+const ARROW_AHEAD = TILE_SIZE * 1.4;
+/** How high the guide's marker floats over each kind of goal, tiles (none: no marker). */
+const BEACON_HEIGHT: Partial<Record<GoalKind, number>> = {
+  scrap: 1.3,
+  sell: 1.55,
+  coworker: 1.1,
+  door: 1.75,
+};
+/** Within this of the goal (pixels) the marker goes: you're there, and the prompt takes over. */
+const BEACON_CLEAR = TILE_SIZE * 1.3;
+/** Things worth stripping glint within this of you (pixels), looked at afresh this often (s). */
+const GLINT_RANGE = TILE_SIZE * 12;
+const GLINT_SECONDS = 0.25;
+/** A tapped work button waits this long for the job to start before giving up, seconds. */
+const KEPT_WORK_WAIT = 0.6;
+/**
+ * A tapped sprint button waits this long for you to set off, and lets go once you've then stood
+ * still this long, seconds.
+ */
+const KEPT_SPRINT_WAIT = 3;
+const KEPT_SPRINT_REST = 0.3;
 
 interface NpcViews {
   actor: ActorView;
@@ -184,6 +219,24 @@ export class GameEngine {
   private readonly focusFrame = new TargetBrackets();
   /** People you can hear but not see this frame (first person shows them on the ring). */
   private readonly heardFrom: Vec2[] = [];
+  /** The guide: the way to go, a marker where it leads, and a glint on what's worth stripping. */
+  private readonly trail = new GuideTrail();
+  private readonly beacon = new GoalBeacon();
+  private readonly glints = new ScrapGlints();
+  /** Seconds until the glints are next looked over. */
+  private glintsDue = 0;
+  /**
+   * Aim assist: the job it's turning you toward (none: it's looking back up afterwards), how
+   * long it has left to do it, how high you were looking before, and whether you've since
+   * taken the view yourself.
+   */
+  private aiming: { id: string | null; left: number; rest: number; yours: boolean } | null = null;
+  /**
+   * Buttons tapped to stay down. Work: how long it has waited to start, and whether it has.
+   * Sprint: how long it has waited for you to set off, whether you have, and how long you've
+   * stood still since.
+   */
+  private kept = { workWaited: 0, working: false, sprintWaited: 0, ran: false, still: 0 };
   private readonly progress = new Dial('#ffb74d');
   private readonly recharge = new Map<string, Dial>();
   private readonly zzz = textSprite('z Z z', '#d1c4e9', 0.45, '#311b92');
@@ -316,6 +369,9 @@ export class GameEngine {
       this.sparks.points,
       this.dust.group,
       this.pops.group,
+      this.trail.mesh,
+      this.beacon.sprite,
+      this.glints.points,
     );
     this.listenForGadgets();
     this.listenForSpeech();
@@ -548,6 +604,151 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Aim assist, first person: when you start work on something, turn to face it, so your hands
+   * are on the job and not on thin air (you can reach what's beside or behind you), and look
+   * up again when it's done. It only sees you round at the start: look away, to keep watch,
+   * and the view is yours.
+   */
+  private assistAim(turned: number, dt: number) {
+    const active = useSettings.getState().aimAssist ? this.session.interaction : null;
+    let aim = this.aiming;
+    const ease = 1 - Math.exp(-dt * AIM_RATE);
+    if (active) {
+      const { target } = active;
+      if (!aim || aim.id !== target.id) {
+        // (Straight on to another job, "level" is still where you looked before the first.)
+        const rest = aim && !aim.yours ? aim.rest : this.eyes.pitch;
+        aim = this.aiming = { id: target.id, left: AIM_SECONDS, rest, yours: false };
+      }
+      if (turned > AIM_FREE) aim.yours = true;
+      if (aim.yours || aim.left <= 0) return;
+      aim.left -= dt;
+      const eye = this.session.player.pos;
+      const to = lookToward(
+        { x: toWorld(eye.x), y: toWorld(eye.y) },
+        { x: toWorld(target.pos.x), y: toWorld(target.pos.y) },
+        TARGET_FRAME[target.kind].y,
+        this.eyes.yaw,
+      );
+      this.eyes.ease(to, ease);
+      return;
+    }
+    if (!aim) return;
+    if (aim.id !== null) {
+      // The job is over. Where you were looking is yours to keep if you chose it.
+      if (aim.yours) {
+        this.aiming = null;
+        return;
+      }
+      aim.id = null;
+      aim.left = AIM_SECONDS;
+    }
+    if (turned > AIM_FREE || aim.left <= 0) {
+      this.aiming = null;
+      return;
+    }
+    aim.left -= dt;
+    this.eyes.ease({ yaw: this.eyes.yaw, pitch: aim.rest }, ease);
+  }
+
+  /**
+   * A touch button that was tapped, not held, stays down by itself (see virtualInput): work
+   * until the job is done or interrupted, sprint until you stop or run out of breath. This is
+   * where it's let go again. `dt` is the simulated time since the last look.
+   */
+  private letGoOfKept(dt: number) {
+    const s = this.session;
+    const kept = this.kept;
+    const over = s.status !== 'running';
+    if (virtualInput.kept('interact')) {
+      if (s.interaction) kept.working = true;
+      else kept.workWaited += dt;
+      // The job finished or was broken off, or there was never one to start.
+      if (over || (!s.interaction && (kept.working || kept.workWaited > KEPT_WORK_WAIT))) {
+        virtualInput.keep('interact', false);
+      }
+    }
+    if (!virtualInput.kept('interact')) {
+      kept.working = false;
+      kept.workWaited = 0;
+    }
+    if (virtualInput.kept('sprint')) {
+      const p = s.player;
+      if (p.moving) {
+        kept.ran = true;
+        kept.still = 0;
+      } else if (kept.ran) kept.still += dt;
+      else kept.sprintWaited += dt;
+      const spent = p.stamina <= 0 && p.boost <= 0;
+      const stopped = kept.still > KEPT_SPRINT_REST || kept.sprintWaited > KEPT_SPRINT_WAIT;
+      if (over || spent || stopped) virtualInput.keep('sprint', false);
+    }
+    if (!virtualInput.kept('sprint')) {
+      kept.ran = false;
+      kept.still = 0;
+      kept.sprintWaited = 0;
+    }
+  }
+
+  /**
+   * Which way the guide's route goes from here, as the HUD's arrow shows it: radians clockwise
+   * from straight up the screen (in first person, from straight ahead).
+   */
+  private arrowAlong(route: readonly Vec2[], firstPerson: boolean): number | null {
+    if (route.length < 2) return null;
+    const p = this.session.player.pos;
+    const ahead =
+      marksAlong(route, progressAlong(route, p) + ARROW_AHEAD, 1, 1)[0] ?? route[route.length - 1]!;
+    const dx = ahead.x - p.x;
+    const dy = ahead.y - p.y;
+    // Standing on it: there's no way to point.
+    if (Math.hypot(dx, dy) < TILE_SIZE * 0.25) return null;
+    if (firstPerson) return bearingTo(p, this.eyes.yaw, ahead);
+    // From above: where that is on the screen (the camera's axes on the ground are fixed).
+    const { screenUp, screenRight } = this.iso;
+    return Math.atan2(dx * screenRight.x + dy * screenRight.y, dx * screenUp.x + dy * screenUp.y);
+  }
+
+  /** The guide, drawn into the world: see `ShiftSession.guidance` for what it suggests. */
+  private drawGuide(dt: number, time: number, firstPerson: boolean) {
+    const s = this.session;
+    const p = s.player.pos;
+    const on = useSettings.getState().guide && s.status === 'running';
+    const guidance = on ? s.guidance() : null;
+    this.trail.update(guidance?.route ?? null, p, time, TRAIL_STYLES[this.mode]);
+    guideArrow.angle = guidance ? this.arrowAlong(guidance.route, firstPerson) : null;
+
+    const goal = guidance?.goal;
+    const height = goal ? BEACON_HEIGHT[goal.kind] : undefined;
+    if (
+      goal?.target &&
+      height !== undefined &&
+      Math.hypot(goal.target.x - p.x, goal.target.y - p.y) > BEACON_CLEAR
+    ) {
+      const size = firstPerson ? 0.2 : 0.36;
+      this.beacon.show(toWorld(goal.target.x), height, toWorld(goal.target.y), size, time);
+    } else this.beacon.hide();
+
+    this.glintsDue -= dt;
+    if (this.glintsDue <= 0) {
+      this.glintsDue = GLINT_SECONDS;
+      const spots: { x: number; y: number; z: number }[] = [];
+      if (on) {
+        for (const f of s.fixtures) {
+          if (Math.hypot(f.pos.x - p.x, f.pos.y - p.y) > GLINT_RANGE || !s.canScrap(f)) continue;
+          // From above, whatever you've come across; through your own eyes, what's in view.
+          const known = firstPerson ? this.inSight(f.pos) : s.explored.has(f.tile.col, f.tile.row);
+          if (known) {
+            spots.push({ x: toWorld(f.pos.x), y: TARGET_FRAME.fixture.y, z: toWorld(f.pos.y) });
+          }
+        }
+      }
+      this.glints.place(spots);
+    }
+    this.glints.update(time);
+  }
+
   /** Dynamic quality: render less when the device can't keep up (see QualityGovernor). */
   private applyQuality() {
     const q = this.quality.current;
@@ -582,6 +783,7 @@ export class GameEngine {
     this.iso.resize(w, h);
     this.eyes.resize(w, h);
     this.hands.fit(this.eyes.frame.aspect, this.eyes.frame.fov);
+    this.glints.fit(ratio);
     this.fitShadows();
     const buffer = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.post?.setSize(buffer.x, buffer.y);
@@ -615,6 +817,7 @@ export class GameEngine {
         const dx = turned.x + this.input.turn() * TURN_RATE * dt;
         this.eyes.turn(dx, turned.y);
         if (dt > 0) this.turning = { x: dx / dt, y: turned.y / dt };
+        this.assistAim(Math.abs(dx) + Math.abs(turned.y), dt);
       }
       const input = this.input.read(firstPerson ? this.eyes.basis : this.iso, firstPerson);
       // Where you look is where you face, throw and reach.
@@ -624,13 +827,17 @@ export class GameEngine {
       this.pendingAbility ||= input.ability;
       this.pendingUse = input.use ?? this.pendingUse;
       this.accumulator = Math.min(this.accumulator + dt, STEP * MAX_STEPS_PER_FRAME);
+      let stepped = 0;
       while (this.accumulator >= STEP) {
         this.stepFrom = { ...this.session.player.pos };
         this.session.tick(STEP, { ...input, ability: this.pendingAbility, use: this.pendingUse });
         this.pendingAbility = false;
         this.pendingUse = null;
         this.accumulator -= STEP;
+        stepped += STEP;
       }
+      // (Only once the simulation has had the chance to act on what's being pressed.)
+      if (stepped > 0) this.letGoOfKept(stepped);
     }
 
     if (this.resizePending) {
@@ -840,6 +1047,7 @@ export class GameEngine {
 
     // Camera, cutaway, shadows, fog.
     this.iso.follow(px, pz, dt, firstPerson);
+    this.drawGuide(dt, time, firstPerson);
     if (firstPerson) {
       // Glide between simulation steps (unless the worker was just escorted somewhere else).
       const alpha = Math.min(1, this.accumulator / STEP);
@@ -1031,6 +1239,7 @@ export class GameEngine {
     this.mirror.dispose();
     this.threats.dispose();
     this.focusFrame.dispose();
+    guideArrow.angle = null;
     this.world.dispose();
     // Hand the context and its memory back now rather than whenever the canvas is garbage
     // collected: every shift makes a new one, and a phone allows only a few at a time. (Disposed

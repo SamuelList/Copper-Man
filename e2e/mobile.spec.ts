@@ -53,6 +53,26 @@ const touch = (
     touchPoints: points.map((p) => ({ x: p.x, y: p.y, id: p.id })),
   });
 
+/**
+ * A quick tap with one finger, which also lifts any others. Both halves carry the time they
+ * happened, as a finger's own events do: the protocol only answers a touch once the page has
+ * handled it, so on a slow (software-rendered) page an unstamped lift would be timed long after
+ * the press, and the tap would look like a hold.
+ */
+async function tapAt(cdp: CDPSession, point: { x: number; y: number; id: number }) {
+  const pressed = Date.now() / 1000;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: point.x, y: point.y, id: point.id }],
+    timestamp: pressed,
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+    timestamp: pressed + 0.08,
+  });
+}
+
 test('plays a shift with touch controls on a phone', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -103,13 +123,34 @@ test('plays a shift with touch controls on a phone', async ({ page }, testInfo) 
   await touch(cdp, 'touchMove', [steer]);
   await touch(cdp, 'touchStart', [steer, { ...sprintBtn, id: 2 }]);
   await expect.poll(async () => (await player(page)).sprinting).toBe(true);
+  // (Held for long enough that it's plainly a hold, not a tap.)
+  await page.waitForTimeout(450);
   await touch(cdp, 'touchEnd', []);
   // Once it's let go, walking is just walking again.
   await touch(cdp, 'touchStart', [from]);
   await touch(cdp, 'touchMove', [steer]);
   await page.waitForTimeout(300);
   expect((await player(page)).sprinting).toBe(false);
+  await expect(page.getByTestId('touch-sprint')).toHaveAttribute('aria-pressed', 'false');
+
+  // A tap on it instead, and it stays on with no thumb there: free to look around as you run.
+  await page.evaluate(() => {
+    const s = (window as DebugWindow).__copper!.session;
+    s.player.stamina = 2.5;
+  });
+  await tapAt(cdp, { ...sprintBtn, id: 2 });
+  await expect(page.getByTestId('touch-sprint')).toHaveAttribute('aria-pressed', 'true');
+  await touch(cdp, 'touchStart', [from]);
+  await touch(cdp, 'touchMove', [steer]);
+  await expect.poll(async () => (await player(page)).sprinting).toBe(true);
+  // Standing still turns it off again.
   await touch(cdp, 'touchEnd', []);
+  await expect(page.getByTestId('touch-sprint')).toHaveAttribute('aria-pressed', 'false', {
+    timeout: 20_000,
+  });
+
+  // The guide's chip says what to do next.
+  await expect(page.getByTestId('goal')).toContainText(/Scrap the|Look for more/);
 
   // First person: the eye button switches camera, and dragging the right side turns your head.
   // (In a classroom with room to walk: indoors is also much less for a software renderer to
@@ -178,7 +219,7 @@ test('plays a shift with touch controls on a phone', async ({ page }, testInfo) 
   // other thumb (multi-touch).
   await page.evaluate((tile) => {
     const s = (window as DebugWindow).__copper!.session;
-    s.bag = { ...s.bag, contents: { ...s.bag.contents, copper: 1.5 } };
+    s.bag = { ...s.bag, contents: { ...s.bag.contents, copper: 0.75 } };
     // Just east of the van.
     const van = s.vanBoxes[s.vanBoxes.length - 1]!;
     s.player.pos = { x: van.maxX + tile * 0.5, y: (van.minY + van.maxY) / 2 };
@@ -190,6 +231,15 @@ test('plays a shift with touch controls on a phone', async ({ page }, testInfo) 
     contentType: 'image/png',
   });
   const btn = await center(interact);
+  // A tap sets the worker to it, and they see the job through by themselves.
+  await tapAt(cdp, { ...btn, id: 2 });
+  await expect(page.getByTestId('shift-earned')).toHaveText('$30', { timeout: 10_000 });
+  await expect(interact).toHaveAttribute('aria-pressed', 'false');
+  // Holding it does the same, for as long as it's held.
+  await page.evaluate(() => {
+    const s = (window as DebugWindow).__copper!.session;
+    s.bag = { ...s.bag, contents: { ...s.bag.contents, copper: 0.75 } };
+  });
   await touch(cdp, 'touchStart', [{ ...from, id: 1 }]);
   await touch(cdp, 'touchStart', [
     { ...from, id: 1 },
@@ -208,8 +258,18 @@ test('plays a shift with touch controls on a phone', async ({ page }, testInfo) 
   });
   await page.setViewportSize({ width: 844, height: 390 });
 
-  // Pause button → clock out → summary → shop.
+  // Pause button → settings (the buttons move under the other thumb) → clock out → summary → shop.
   await page.getByRole('button', { name: 'Pause' }).tap();
+  await page.getByRole('button', { name: 'Settings' }).tap();
+  const hand = page.getByRole('radiogroup', { name: 'Buttons' });
+  await hand.getByRole('radio', { name: 'Left' }).tap();
+  await expect(page.getByTestId('touch-controls')).toHaveAttribute('data-handed', 'left');
+  const leftHanded = (await page.getByTestId('touch-interact').boundingBox())!;
+  expect(leftHanded.x + leftHanded.width).toBeLessThan(422);
+  await testInfo.attach('settings', { body: await page.screenshot(), contentType: 'image/png' });
+  await hand.getByRole('radio', { name: 'Right' }).tap();
+  await expect(page.getByTestId('touch-controls')).toHaveAttribute('data-handed', 'right');
+  await page.getByRole('button', { name: 'Back' }).tap();
   await page.getByRole('button', { name: 'Clock out early' }).tap();
   await expect(page.getByRole('heading', { name: 'Day 1 complete' })).toBeVisible({
     timeout: 10_000,

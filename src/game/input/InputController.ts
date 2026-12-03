@@ -127,8 +127,8 @@ export class InputController {
     return {
       moveX,
       moveY,
-      sprint: this.down('ShiftLeft', 'ShiftRight') || virtualInput.sprint,
-      interact: this.down('KeyE', 'Space') || virtualInput.interact,
+      sprint: this.down('ShiftLeft', 'ShiftRight') || virtualInput.down('sprint'),
+      interact: this.down('KeyE', 'Space') || virtualInput.down('interact'),
       ability,
       use,
     };

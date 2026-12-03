@@ -1,10 +1,12 @@
 import { CONSUMABLES } from '@core/content/consumables';
+import { useSettings } from '@state/settingsStore';
 import { useShiftStore } from '@state/shiftStore';
-import { virtualInput } from '@state/virtualInput';
+import { virtualInput, type HeldButton } from '@state/virtualInput';
 import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -15,6 +17,8 @@ import styles from './touch.module.css';
 
 /** Stick travel in CSS px. */
 const STICK_RADIUS = 44;
+/** A press shorter than this (ms) is a tap, and a tapped button stays down by itself. */
+const TAP_MS = 260;
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
@@ -57,25 +61,55 @@ function useLetGoWhenAway(letGo: () => void) {
 /**
  * Props for a button you hold down (interact, sprint): captures the finger so sliding off the
  * button doesn't drop it, and lets go on release, cancel, lost capture or the game going away.
+ *
+ * A quick tap instead of a hold leaves it down by itself, which frees that thumb to look around
+ * in first person: sprint until you stop, work until the job is done (the game lets go, see
+ * `virtualInput.keep`). Tapping again, or holding and letting go, turns it off.
  */
-function useHold(key: 'interact' | 'sprint') {
+function useHold(key: HeldButton) {
   const button = useRef<HTMLButtonElement>(null);
+  /**
+   * The press in progress: when it began, and whether the button was already staying down.
+   * (Timed by the events' own clocks: when the thumb moved, not when a busy page got round to
+   * hearing about it.)
+   */
+  const press = useRef<{ at: number; kept: boolean } | null>(null);
+  const kept = useSyncExternalStore(
+    virtualInput.watch,
+    () => virtualInput.kept(key),
+    () => false,
+  );
   const set = (on: boolean) => {
     virtualInput[key] = on;
     if (button.current) button.current.dataset.held = String(on);
   };
-  useLetGoWhenAway(() => set(false));
-  const hold = (on: boolean) => (e: ReactPointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    if (on) e.currentTarget.setPointerCapture?.(e.pointerId);
-    set(on);
+  /** The thumb is off the button; `liftedAt` if it came off by itself rather than being cut off. */
+  const release = (liftedAt: number | null) => {
+    const began = press.current;
+    press.current = null;
+    set(false);
+    if (began) {
+      const tapped = liftedAt !== null && liftedAt - began.at < TAP_MS;
+      virtualInput.keep(key, tapped && !began.kept);
+    }
   };
+  useLetGoWhenAway(() => release(null));
   return {
     ref: button,
-    onPointerDown: hold(true),
-    onPointerUp: hold(false),
-    onPointerCancel: hold(false),
-    onLostPointerCapture: () => set(false),
+    'data-kept': kept,
+    onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      press.current = { at: e.timeStamp, kept: virtualInput.kept(key) };
+      set(true);
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      release(e.timeStamp);
+    },
+    onPointerCancel: () => release(null),
+    // (Also follows every pointer up, by when there's no press left to end.)
+    onLostPointerCapture: () => release(null),
     onContextMenu: (e: ReactMouseEvent) => e.preventDefault(),
   };
 }
@@ -229,11 +263,12 @@ function InteractButton() {
       className={cx(styles.btn, styles.ring, styles.interact, ready && styles.ready)}
       style={{ '--fill': prompt?.progress ?? 0 } as CSSProperties}
       {...hold}
-      aria-label={prompt ? `Hold to ${prompt.verb}` : 'Interact'}
+      aria-label={prompt ? `${prompt.verb}: hold, or tap to keep at it` : 'Interact'}
+      aria-pressed={hold['data-kept']}
       data-testid="touch-interact"
     >
       <span className={styles.icon}>{prompt ? (VERB_ICON[prompt.kind] ?? '✋') : '✋'}</span>
-      <span className={styles.caption}>{prompt?.verb ?? 'Hold'}</span>
+      <span className={styles.caption}>{prompt?.verb ?? 'Use'}</span>
     </button>
   );
 }
@@ -256,6 +291,7 @@ function SprintButton() {
       data-empty={!boost && fill <= 0}
       {...hold}
       aria-label="Sprint"
+      aria-pressed={hold['data-kept']}
       data-testid="touch-sprint"
     >
       <span className={styles.icon}>🏃</span>
@@ -331,12 +367,14 @@ export function GadgetTray({ showKeys }: { showKeys: boolean }) {
 
 /**
  * Phone controls: floating joystick on the left, thumb buttons on the right, and in first
- * person the rest of the right side to drag your view around.
+ * person the rest of the right side to drag your view around. (The other way round for the
+ * left-handed: see the `handed` setting.)
  */
 export function TouchControls() {
   const firstPerson = useFirstPerson();
+  const handed = useSettings((s) => s.handed);
   return (
-    <div className={styles.touch} data-testid="touch-controls">
+    <div className={styles.touch} data-handed={handed} data-testid="touch-controls">
       <Joystick />
       {firstPerson && <LookZone />}
       <div className={styles.actions}>
