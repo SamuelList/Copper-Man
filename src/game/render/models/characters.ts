@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PersonalityDef, TeacherDef } from '@core/model/types';
+import { FOOT, PLAIN_GAIT, type GaitStyle } from '../gait';
 import type { MaterialKit } from '../materials';
 import { PALETTE } from '../palette';
 import { box, capsule, cyl, part, sphere, torus } from './parts';
@@ -8,7 +9,10 @@ import { box, capsule, cyl, part, sphere, torus } from './parts';
 // People
 // ---------------------------------------------------------------------------------------------
 
-/** Joints the gait animator drives. All rotate about local Z (forward/back swing). */
+/**
+ * Joints the gait animator drives. Limbs swing forward and back about local Z; the hips, the
+ * torso, the shoulders and the head turn and tip about the other two as well.
+ */
 export interface Rig {
   /** Moves up/down so the planted foot stays on the floor. */
   pelvis: THREE.Group;
@@ -18,6 +22,9 @@ export interface Rig {
   hipR: THREE.Group;
   kneeL: THREE.Group;
   kneeR: THREE.Group;
+  /** Under each shin, at the sole: the foot rolls heel to toe about it. */
+  ankleL: THREE.Group;
+  ankleR: THREE.Group;
   shoulderL: THREE.Group;
   shoulderR: THREE.Group;
   elbowL: THREE.Group;
@@ -31,8 +38,18 @@ export interface CharacterModel {
   thigh: number;
   shin: number;
   scale: number;
+  /** How they carry themselves (see `Gait`). */
+  style: GaitStyle;
   /** Optional carried-scrap sack. */
   sack?: THREE.Object3D;
+  /**
+   * A mop: its shaft runs from a hand to its head on the floor, so it's laid out again every
+   * frame (see `ActorView`) rather than hanging off the arm. Both sit in the body's own space;
+   * the shaft is `length` long, pointing up its local Y from the head end.
+   */
+  mop?: { shaft: THREE.Object3D; head: THREE.Object3D; length: number };
+  /** A propeller that spins as they go. */
+  spinner?: THREE.Object3D;
 }
 
 /** What a character looks like; one rig, many outfits. */
@@ -62,6 +79,8 @@ export interface RigSpec {
   mustache?: number;
   /** A mop in the right hand and a key ring on the belt (head custodian). */
   mop?: boolean;
+  /** How they carry themselves, where it isn't the plain walk. */
+  gait?: Partial<GaitStyle>;
   /** Give every mesh its own material (so the player can fade without touching NPCs). */
   unique?: boolean;
 }
@@ -95,8 +114,12 @@ export function buildCharacter(kit: MaterialKit, spec: RigSpec): CharacterModel 
     part(box(0.12, thigh, 0.11), legMat, 0, -thigh / 2, 0, hip);
     const knee = pivot(hip, 0, -thigh, 0);
     part(box(0.1, shin - 0.03, 0.1), legMat, 0, -(shin - 0.03) / 2, 0, knee);
-    part(box(0.17, 0.05, 0.11), shoeMat, 0.035, -shin + 0.025, 0, knee);
-    return { hip, knee };
+    // The boot is as long, heel to toe, as the gait takes it to be.
+    const ankle = pivot(knee, 0, -shin, 0);
+    const toe = FOOT.toe * (thigh + shin);
+    const heel = FOOT.heel * (thigh + shin);
+    part(box(toe + heel, 0.05, 0.11), shoeMat, (toe - heel) / 2, 0.025, 0, ankle);
+    return { hip, knee, ankle };
   };
   const L = leg(-1);
   const R = leg(1);
@@ -164,13 +187,16 @@ export function buildCharacter(kit: MaterialKit, spec: RigSpec): CharacterModel 
   };
   const AL = arm(-1);
   const AR = arm(1);
+  let mop: CharacterModel['mop'];
   if (spec.mop) {
-    // Held in the right hand, head trailing on the floor ahead.
-    const grip = pivot(AR.elbow, 0, -0.15, 0);
-    grip.rotation.z = -0.55;
-    part(cyl(0.015, 0.015, 1.05, 6), m(0xa1887f), 0, -0.42, 0, grip);
-    const head = part(cyl(0.11, 0.13, 0.08, 10), m(0xd7d2c3, { roughness: 1 }), 0, -0.95, 0, grip);
-    head.rotation.z = 0.55;
+    // Pushed along in the right hand, its head on the floor ahead of him. The shaft carries on
+    // up past that hand to where the other one takes hold of it for a proper stroke.
+    const length = 0.66;
+    const above = 0.3;
+    const shaft = pivot(scaled, 0, 0, 0);
+    part(cyl(0.015, 0.015, length + above, 6), m(0xa1887f), 0, (length + above) / 2, 0, shaft);
+    const head = part(cyl(0.11, 0.13, 0.07, 10), m(0xd7d2c3, { roughness: 1 }), 0, 0, 0, scaled);
+    mop = { shaft, head, length };
     part(
       torus(0.05, 0.012, 6, 12),
       m(PALETTE.brass, { roughness: 0.3, metalness: 0.8 }),
@@ -191,17 +217,19 @@ export function buildCharacter(kit: MaterialKit, spec: RigSpec): CharacterModel 
     part(box(0.2, 0.025, 0.16), m(0x5d4037), -0.01, 0.235, 0.01, head);
     part(box(0.05, 0.03, 0.1), m(0x5d4037), 0.13, 0.07, 0, head);
   }
+  let spinner: THREE.Object3D | undefined;
   if (spec.cap !== undefined) {
     const capMat = m(spec.cap);
     part(cyl(0.135, 0.14, 0.07), capMat, 0, 0.2, 0, head);
     part(box(0.11, 0.022, 0.18), capMat, 0.14, 0.175, 0, head);
     if (spec.propeller) {
       part(cyl(0.012, 0.012, 0.06), m(0x9e9e9e), 0, 0.26, 0, head);
+      spinner = pivot(head, 0, 0.29, 0);
       for (const [c, a] of [
         [0xef5350, 0],
         [0x42a5f5, Math.PI / 2],
       ] as const) {
-        part(box(0.2, 0.01, 0.04), m(c), 0, 0.29, 0, head).rotation.y = a;
+        part(box(0.2, 0.01, 0.04), m(c), 0, 0, 0, spinner).rotation.y = a;
       }
     }
   }
@@ -226,6 +254,8 @@ export function buildCharacter(kit: MaterialKit, spec: RigSpec): CharacterModel 
       hipR: R.hip,
       kneeL: L.knee,
       kneeR: R.knee,
+      ankleL: L.ankle,
+      ankleR: R.ankle,
       shoulderL: AL.shoulder,
       shoulderR: AR.shoulder,
       elbowL: AL.elbow,
@@ -234,7 +264,10 @@ export function buildCharacter(kit: MaterialKit, spec: RigSpec): CharacterModel 
     thigh,
     shin,
     scale: spec.scale,
+    style: { ...PLAIN_GAIT, ...spec.gait },
     sack,
+    mop,
+    spinner,
   };
 }
 
@@ -254,6 +287,19 @@ export const buildWorker = (kit: MaterialKit, color: number) =>
     unique: true,
   });
 
+/**
+ * How each kind of student carries themselves: the keen ones bounce along, a dozer shuffles
+ * with their shoulders down, and whoever is on their phone hardly swings an arm.
+ */
+const STUDENT_GAITS: Record<PersonalityDef['look'], Partial<GaitStyle>> = {
+  plain: { swing: 1.05, bounce: 1.15 },
+  sash: { swing: 1.25, bounce: 0.9, sway: 0.7, stoop: -0.03 },
+  phone: { swing: 0.6, bounce: 0.85, stoop: 0.1, holds: 'phone' },
+  propeller: { swing: 1.2, bounce: 1.45, sway: 1.2 },
+  glasses: { swing: 0.9, bounce: 1, stoop: 0.04 },
+  sleepy: { swing: 0.55, bounce: 0.7, sway: 1.4, stoop: 0.14 },
+};
+
 /** Mr. Gravy: grey suit, red tie, comb-over. */
 export const buildBoss = (kit: MaterialKit) =>
   buildCharacter(kit, {
@@ -265,6 +311,8 @@ export const buildBoss = (kit: MaterialKit) =>
     build: 0.18,
     bald: true,
     tie: PALETTE.bossTie,
+    // Chest out, arms pumping: a man who walks like he owns the corridor.
+    gait: { swing: 1.3, bounce: 0.8, sway: 0.6, stoop: -0.04 },
   });
 
 /** A student whose look gives away their personality (see core/content/npcs). */
@@ -284,6 +332,7 @@ export const buildStudent = (kit: MaterialKit, shirt: number, look: PersonalityD
     propeller: look === 'propeller',
     glasses: look === 'glasses',
     vest: false,
+    gait: STUDENT_GAITS[look],
   });
 
 /** A teacher, dressed per their content outfit. */
@@ -300,6 +349,7 @@ export const buildTeacher = (kit: MaterialKit, def: TeacherDef) =>
     cap: def.outfit.cap,
     tie: def.outfit.tie,
     glasses: def.outfit.glasses,
+    gait: { swing: 0.9, bounce: 0.9 },
   });
 
 /** Earl, the head custodian: grey coveralls, cap, mustache, keys and his mop. */
@@ -315,4 +365,6 @@ export const buildCustodian = (kit: MaterialKit) =>
     mustache: 0x5d4037,
     belt: 0x37474f,
     mop: true,
+    // A rolling, unhurried walk behind the mop.
+    gait: { swing: 0.8, bounce: 0.85, sway: 1.5, stoop: 0.08, holds: 'mop' },
   });

@@ -17,7 +17,7 @@ interface DebugWindow {
       doors: { id: string; locked: boolean }[];
     };
     /** The renderer's side of things (only what the tests look at). */
-    engine: { world: { doors: { id: string; open: number }[] } };
+    engine: { world: { doors: { id: string; swing: { at: number } }[] } };
     /** Which camera is in use, and where first person is looking. */
     view(): { mode: 'iso' | 'fps'; yaw: number; pitch: number };
     /** Hold the renderer at one quality level (0 is best; out of range means lowest). */
@@ -154,7 +154,7 @@ test('a full day: hire, sneak, sprint, sell, clock out, shop, next day', async (
     return {
       sameShift: copper.session === (window as { shiftBefore?: unknown }).shiftBefore,
       x: copper.session.player.pos.x,
-      doorOpen: copper.engine.world.doors.find((d) => d.id === doorId)?.open,
+      doorOpen: copper.engine.world.doors.find((d) => d.id === doorId)?.swing.at,
     };
   }, lostAt.door);
   expect(carriedOn).toEqual({ sameShift: true, x: lostAt.x, doorOpen: 1 });

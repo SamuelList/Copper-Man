@@ -1,7 +1,7 @@
 import type { Vec2 } from '@core/model/types';
 import * as THREE from 'three';
 import { headingToRotation, toWorld } from './coords';
-import { Gait } from './gait';
+import { Gait, gaze, type Act } from './gait';
 import type { CharacterModel } from './models';
 import { textSprite } from './markers';
 import { onOverlay } from './layers';
@@ -12,7 +12,10 @@ export interface ActorPose {
   facing: number;
   running?: boolean;
   crouching?: boolean;
-  working?: boolean;
+  /** What their hands and body are busy with. */
+  act?: Act | null;
+  /** Something that has their attention (map pixels): the head turns to it if it can. */
+  lookAt?: Vec2 | null;
 }
 
 /** World-space point where a foot just landed. */
@@ -24,20 +27,33 @@ export interface Footfall {
 
 /** Ignore position jumps bigger than this (teleports) when measuring speed. */
 const TELEPORT_TILES = 1.5;
+/** How fast the body comes round to a new heading; the head gets there first. */
+const TURN_RATE = 10;
+/** How far up the floor a mop's head sits, and how far out to the side of the hand it's pushed. */
+const MOP_HEAD = 0.035;
+const MOP_OUTWARD = 0.08;
+
+let actors = 0;
 
 /**
  * Animated character: follows the simulation position, turns smoothly, and drives the rig
- * with the procedural gait (walk/run blend, crouch, work, leaning into turns).
+ * with the procedural gait (walk/run blend, crouch, what the hands are doing, leaning into
+ * turns, a head that looks at things).
  */
 export class ActorView {
   readonly model: CharacterModel;
-  private readonly gait = new Gait();
+  private readonly gait: Gait;
+  private readonly hand = new THREE.Vector3();
+  private readonly along = new THREE.Vector3();
   private yaw = 0;
   private speed = 0;
   private last: { x: number; z: number } | null = null;
+  private initialized = false;
 
   constructor(model: CharacterModel, scene: THREE.Scene) {
     this.model = model;
+    // Nobody keeps time with anybody else.
+    this.gait = new Gait({ ...model.style, seed: (actors++ * 0.618) % 1 });
     scene.add(model.root);
   }
 
@@ -67,9 +83,17 @@ export class ActorView {
     }
     let d = targetYaw - this.yaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    const turn = d * Math.min(1, dt * 14);
+    const turn = d * Math.min(1, dt * TURN_RATE);
     this.yaw += turn;
     root.rotation.y = this.yaw;
+
+    // The head looks at what has their attention; failing that, where the body is turning to.
+    const heading = -this.yaw;
+    const at = pose.lookAt
+      ? gaze(heading, pose.lookAt.x - pose.pos.x, pose.lookAt.y - pose.pos.y)
+      : null;
+    const look =
+      at ?? (Math.abs(d - turn) > 0.05 ? Math.max(-0.6, Math.min(0.6, (d - turn) * 0.8)) : null);
 
     const {
       pose: p,
@@ -79,28 +103,39 @@ export class ActorView {
       speed: this.speed,
       running: !!pose.running,
       crouching: !!pose.crouching,
-      working: !!pose.working,
+      act: pose.act ?? null,
       turnRate: dt > 0 ? turn / dt : 0,
+      look,
       dt,
     });
 
-    rig.pelvis.position.y = (thigh + shin) * p.pelvis;
+    const leg = thigh + shin;
+    rig.pelvis.position.y = leg * p.pelvis;
+    rig.pelvis.position.z = leg * p.sway;
     rig.pelvis.rotation.x = p.roll;
-    rig.torso.rotation.z = -p.lean;
-    rig.torso.rotation.y = p.twist;
+    rig.pelvis.rotation.y = p.hips;
+    rig.torso.rotation.set(p.side, p.twist, -p.lean);
     rig.torso.scale.y = 1 + p.breathe;
-    rig.head.rotation.z = p.head;
+    rig.head.rotation.set(p.headTilt, p.headYaw, p.head);
     rig.hipL.rotation.z = p.hipL;
     rig.hipR.rotation.z = p.hipR;
     rig.kneeL.rotation.z = p.kneeL;
     rig.kneeR.rotation.z = p.kneeR;
-    rig.shoulderL.rotation.z = p.shoulderL;
-    rig.shoulderR.rotation.z = p.shoulderR;
+    rig.ankleL.rotation.z = p.ankleL;
+    rig.ankleR.rotation.z = p.ankleR;
+    // Arms hang slightly out from the body (local +Z is their right); a reaching hand turns in.
+    rig.shoulderL.rotation.set(0.08 + p.armOutL, -p.armInL, p.shoulderL);
+    rig.shoulderR.rotation.set(-0.08 - p.armOutR, p.armInR, p.shoulderR);
     rig.elbowL.rotation.z = p.elbowL;
     rig.elbowR.rotation.z = p.elbowR;
-    // Arms hang slightly out from the body.
-    rig.shoulderL.rotation.x = 0.08;
-    rig.shoulderR.rotation.x = -0.08;
+
+    const { sack, mop, spinner } = this.model;
+    if (sack) {
+      sack.position.y = 0.2 + p.sack * 0.012;
+      sack.rotation.z = p.sack * 0.1;
+    }
+    if (spinner) spinner.rotation.y += dt * (1.5 + this.speed * 9);
+    if (mop) this.layMop(mop);
 
     const footfalls: Footfall[] = [];
     if (strikes.length) {
@@ -116,8 +151,26 @@ export class ActorView {
     return footfalls;
   }
 
-  private initialized = false;
+  /**
+   * Lay the mop from the right hand down to the floor ahead of it: wherever the arm goes, the
+   * head stays on the floor and the shaft stays in the hand.
+   */
+  private layMop(mop: NonNullable<CharacterModel['mop']>) {
+    const { rig } = this.model;
+    const body = mop.shaft.parent!;
+    rig.elbowR.updateWorldMatrix(true, false);
+    const hand = body.worldToLocal(this.hand.set(0, -0.15, 0).applyMatrix4(rig.elbowR.matrixWorld));
+    const drop = Math.max(0, hand.y - MOP_HEAD);
+    // (Held too high to reach the floor, it hangs straight down.)
+    const ahead = Math.sqrt(Math.max(0, mop.length * mop.length - drop * drop));
+    mop.head.position.set(hand.x + ahead, MOP_HEAD, hand.z + MOP_OUTWARD);
+    mop.shaft.position.copy(mop.head.position);
+    this.along.copy(hand).sub(mop.head.position).normalize();
+    mop.shaft.quaternion.setFromUnitVectors(UP, this.along);
+  }
 }
+
+const UP = new THREE.Vector3(0, 1, 0);
 
 /** "!" / "?" above an NPC's head. */
 export type IconKind = '' | '!' | '?' | 'z';

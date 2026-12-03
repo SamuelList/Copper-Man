@@ -25,7 +25,9 @@ import {
   type IconKind,
 } from './render/actors';
 import { toWorld } from './render/coords';
+import { swing, SWING_ANGLE, swingsAwayFrom } from './render/doorSwing';
 import { FirstPersonCamera } from './render/firstPersonCamera';
+import type { Act } from './render/gait';
 import { FloorMirror } from './render/floorMirror';
 import { FogOfWar } from './render/fogOfWar';
 import { GoalBeacon, GuideTrail, ScrapGlints, TRAIL_STYLES } from './render/guide';
@@ -116,6 +118,17 @@ const TARGET_FRAME = {
   van: { y: 0.7, size: 1 },
   coworker: { y: 0.4, size: 0.62 },
 } as const;
+/** What the worker's body does at each kind of job. */
+const JOB_ACTS: Record<keyof typeof TARGET_FRAME, Act> = {
+  fixture: 'wrench',
+  door: 'key',
+  van: 'heave',
+  coworker: 'rouse',
+};
+/** Someone who has caught sight of you points you out for this long before giving chase, seconds. */
+const POINT_SECONDS = 1.1;
+/** How sure of having seen you someone is before they turn their head to look. */
+const NOTICING = 0.05;
 /**
  * Aim assist: starting work on something turns you to face it, over about this long (seconds)
  * and this briskly (per second). Turning the view yourself calls it off.
@@ -213,6 +226,8 @@ export class GameEngine {
   private readonly wetFloors: WetFloors;
   /** Seconds until the custodian next mutters something while he mops. */
   private chatter = 12;
+  /** How long Mr. Gravy has been after you this time, seconds. */
+  private chasedFor = 0;
   /** Cycles through each speaker's lines so they don't repeat the same one. */
   private remarks = 0;
   private readonly focusRing = floorRing(0.5, 0.6, PALETTE.focus);
@@ -880,7 +895,9 @@ export class GameEngine {
           pos: p.pos,
           facing: p.facing,
           running: p.sprinting,
-          working: !!s.interaction,
+          act: s.interaction ? JOB_ACTS[s.interaction.target.kind] : null,
+          // An eye on whatever is within reach.
+          lookAt: s.currentTarget?.pos ?? null,
         },
         dt,
       ),
@@ -902,9 +919,27 @@ export class GameEngine {
     const boss = s.boss;
     const bossIcon: IconKind =
       boss.mode === 'chase' ? '!' : boss.mode === 'patrol' || boss.mode === 'inspect' ? '' : '?';
+    this.chasedFor = boss.mode === 'chase' ? this.chasedFor + dt : 0;
+    const bossAct: Act | null =
+      boss.mode === 'chase'
+        ? this.chasedFor < POINT_SECONDS
+          ? 'point'
+          : null
+        : boss.mode === 'suspicious' || boss.mode === 'search' || boss.mode === 'inspect'
+          ? 'scan'
+          : null;
+    // Whoever has noticed you looks at you.
+    const watching = (sure: number, alarmed: boolean) =>
+      alarmed || sure > NOTICING ? p.pos : null;
     this.syncNpc(
       this.boss,
-      { pos: boss.pos, facing: boss.facing, running: boss.mode === 'chase' },
+      {
+        pos: boss.pos,
+        facing: boss.facing,
+        running: boss.mode === 'chase',
+        act: bossAct,
+        lookAt: watching(boss.detection, boss.mode === 'chase'),
+      },
       s.bossCone(),
       VisionCone.bossColor(boss.mode),
       bossIcon,
@@ -919,7 +954,12 @@ export class GameEngine {
       const color = st.mode === 'alarmed' ? PALETTE.coneChase : PALETTE.coneStudent;
       this.syncNpc(
         this.students[i]!,
-        { pos: st.pos, facing: st.facing, crouching: asleep },
+        {
+          pos: st.pos,
+          facing: st.facing,
+          act: st.mode === 'alarmed' ? 'point' : asleep ? 'doze' : null,
+          lookAt: asleep ? null : watching(st.detection, st.mode === 'alarmed'),
+        },
         s.studentCone(st),
         color,
         icon,
@@ -934,7 +974,19 @@ export class GameEngine {
       const color = t.mode === 'confront' ? PALETTE.coneChase : PALETTE.coneTeacher;
       this.syncNpc(
         this.teachers[i]!,
-        { pos: t.pos, facing: t.facing },
+        {
+          pos: t.pos,
+          facing: t.facing,
+          act:
+            t.mode === 'confront'
+              ? 'point'
+              : t.mode === 'suspicious'
+                ? 'scan'
+                : t.mode === 'teach'
+                  ? 'lecture'
+                  : null,
+          lookAt: watching(t.detection, t.mode === 'confront'),
+        },
         s.teacherCone(t),
         color,
         icon,
@@ -954,7 +1006,15 @@ export class GameEngine {
           pos: c.pos,
           facing: c.facing,
           crouching: c.mode === 'inspect',
-          working: c.mode === 'mop',
+          act:
+            c.mode === 'mop'
+              ? 'mop'
+              : c.mode === 'radio'
+                ? 'radio'
+                : c.mode === 'suspicious'
+                  ? 'scan'
+                  : null,
+          lookAt: watching(c.detection, false),
         },
         s.custodianCone(c),
         c.mode === 'radio' ? PALETTE.coneChase : PALETTE.coneCustodian,
@@ -1032,9 +1092,14 @@ export class GameEngine {
 
     for (const door of this.world.doors) {
       const state = s.doors.find((d) => d.id === door.id);
-      const target01 = state && !state.locked ? 1 : 0;
-      door.open += (target01 - door.open) * Math.min(1, dt * 5);
-      door.leaf.rotation.y = -door.open * Math.PI * 0.55;
+      const open = !!state && !state.locked;
+      // It opens away from whoever unlocked it (decided as it starts to move).
+      if (open && door.swing.at === 0 && door.swing.speed === 0) {
+        const { x, z } = door.root.position;
+        door.side = swingsAwayFrom(door.root.rotation.y, x, z, px, pz);
+      }
+      swing(door.swing, open, dt);
+      door.leaf.rotation.y = -door.swing.at * SWING_ANGLE * door.side;
     }
 
     const cw = s.coworker;

@@ -8,6 +8,7 @@ import type { ShiftSession } from '@core/session/ShiftSession';
 import * as THREE from 'three';
 import { bake, batchStatic } from './batching';
 import { mountRotation, toWorld } from './coords';
+import type { Swing } from './doorSwing';
 import { createFloorMaterial, wallDetailTexture } from './floorTexture';
 import { buildInterior } from './interior';
 import type { IsoCamera } from './isoCamera';
@@ -229,8 +230,10 @@ export interface DoorView {
   id: string;
   root: THREE.Group;
   leaf: THREE.Group;
-  /** 0 closed .. 1 swung open. */
-  open: number;
+  /** Where the leaf is on its hinges, and how fast it's moving. */
+  swing: Swing;
+  /** Which way it opens: 1 toward its own +Z, -1 the other way (away from whoever opens it). */
+  side: 1 | -1;
 }
 
 export interface World {
@@ -419,7 +422,7 @@ export function buildWorld(
       scene.add(root);
       const { col, row } = d.tile;
       cullable.push({ object: root, col0: col - 1, row0: row - 1, col1: col + 1, row1: row + 1 });
-      return { id: d.id, root, leaf, open: d.locked ? 0 : 1 };
+      return { id: d.id, root, leaf, swing: { at: d.locked ? 0 : 1, speed: 0 }, side: 1 };
     });
 
   const decor = hangDecor(level, walls, kit, scene);
