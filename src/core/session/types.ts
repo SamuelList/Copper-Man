@@ -191,6 +191,8 @@ export interface ShiftEvents {
   'coworker:found': { warnings: number };
   'ability:activated': { abilityId: string };
   'ability:ready': { abilityId: string };
+  /** The whistle is close: said once a shift, with what's still in the bag. */
+  'shift:lastCall': { timeLeft: number; carried: number };
   'shift:ended': ShiftSummary;
   'xp:gained': { amount: number; reason: string };
   'gadget:used': { id: string; pos: Vec2 };

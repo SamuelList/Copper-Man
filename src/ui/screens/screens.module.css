@@ -366,6 +366,10 @@
 
 /* ---- Hardware store hub ---- */
 
+/*
+ * Screens that end in a sticky row of buttons: the row brings its own padding, and any under
+ * it would leave a strip where the page shows through below the buttons.
+ */
 .hub {
   padding-bottom: 0;
 }
@@ -576,6 +580,27 @@
 
 /* ---- Summary XP ---- */
 
+/* One thing to do differently tomorrow, between the tally and the experience. */
+.tip {
+  width: min(440px, 100%);
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius);
+  border: 1px solid #d9822b55;
+  background: #d9822b14;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.tip strong {
+  margin-right: 0.35em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.72rem;
+  color: var(--copper-bright);
+}
+
 .xpPanel {
   width: min(440px, 100%);
   margin-top: 1rem;
@@ -633,9 +658,14 @@
     grid-template-columns: 1fr;
   }
 
+  /* The name and price get the card's full width; the button sits beside what it buys. */
   .category .item {
     grid-template-columns: 1fr auto;
     align-items: center;
+  }
+
+  .category .item .itemHead {
+    grid-column: 1 / -1;
   }
 
   .category .item .itemDesc {
@@ -644,8 +674,8 @@
 
   .category .item button {
     grid-column: 2;
-    grid-row: 1 / span 2;
     min-height: 44px;
+    max-width: 9.5rem;
   }
 }
 

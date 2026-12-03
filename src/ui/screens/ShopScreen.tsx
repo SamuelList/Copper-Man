@@ -25,13 +25,21 @@ const CATEGORY_ORDER: UpgradeCategory[] = [
   'contract',
 ];
 
-const REASON_LABEL: Record<Exclude<PurchaseCheck, { ok: true }>['reason'], string> = {
+type Refusal = Exclude<PurchaseCheck, { ok: true }>;
+
+const REASON_LABEL: Record<Refusal['reason'], string> = {
   owned: 'Owned',
   locked: 'Buy previous tier first',
   funds: 'Not enough cash',
   full: 'Fully stocked',
   unknown: '',
 };
+
+/** Why something can't be bought, for its button: short of cash says by how much. */
+const whyNot = (check: Refusal, cost: number, discount: number, cash: number) =>
+  check.reason === 'funds'
+    ? `Need ${money(discounted(cost, discount) - cash)} more`
+    : REASON_LABEL[check.reason];
 
 type Tab = 'gear' | 'gadgets' | 'skills';
 
@@ -172,7 +180,7 @@ function GearTab({ discount }: { discount: number }) {
                   onClick={() => purchase(u.id)}
                   aria-label={`Buy ${u.name}`}
                 >
-                  {check.ok ? 'Buy' : REASON_LABEL[check.reason]}
+                  {check.ok ? 'Buy' : whyNot(check, u.cost, discount, cash)}
                 </Button>
               </div>
             );
@@ -219,7 +227,7 @@ function GadgetsTab({ discount }: { discount: number }) {
                 onClick={() => buyConsumable(c.id)}
                 aria-label={`Buy ${c.name}`}
               >
-                {check.ok ? 'Buy' : REASON_LABEL[check.reason]}
+                {check.ok ? 'Buy' : whyNot(check, c.cost, discount, cash)}
               </Button>
             </Panel>
           );

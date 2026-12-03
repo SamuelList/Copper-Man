@@ -148,6 +148,8 @@ export class ShiftSession {
   private focus: InteractionTarget | null = null;
   /** The guide's last look at what to do next, and when (shift seconds). */
   private guide: { at: number; value: Guidance } | null = null;
+  /** The last call (the whistle is close) has been given this shift. */
+  private lastCalled = false;
   /** The look direction given with this tick's input, if the view has one (first person). */
   private aim: number | null = null;
   private suspicion = { carrying: false, scrapping: false };
@@ -380,6 +382,21 @@ export class ShiftSession {
     this.updateEscalation();
 
     if (this.elapsed >= this.duration) this.end('time');
+    else this.lastCall();
+  }
+
+  /** Once, as the clock runs down: what's in the bag at the whistle is lost. */
+  private lastCall() {
+    const { lastCallSeconds } = BALANCE.guidance;
+    // (A shift shorter than the warning has nothing to be warned about.)
+    if (this.lastCalled || this.duration <= lastCallSeconds || this.timeLeft > lastCallSeconds) {
+      return;
+    }
+    this.lastCalled = true;
+    this.events.emit('shift:lastCall', {
+      timeLeft: this.timeLeft,
+      carried: bagTotal(this.bag),
+    });
   }
 
   // ---------------------------------------------------------------------------------------------

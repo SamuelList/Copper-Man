@@ -15,6 +15,7 @@ const TOAST_EVENTS = [
   'student:laughed',
   'teacher:report',
   'room:discovered',
+  'shift:lastCall',
   'boss:remark',
   'custodian:inspecting',
   'custodian:shrug',

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { BALANCE } from '@core/content/balance';
-import type { ShiftSnapshot } from '@core/session/types';
+import type { ShiftSnapshot, ShiftSummary } from '@core/session/types';
 import { useAppStore } from '@state/appStore';
 import { initialCareer, useCareerStore } from '@state/careerStore';
 import { guideArrow } from '@state/guidance';
@@ -22,6 +22,7 @@ import { LookSpeedSwitch, ViewSwitch } from './components/ViewSwitch';
 import { Hud } from './hud/Hud';
 import { CharacterSelectScreen } from './screens/CharacterSelectScreen';
 import { ShiftSummaryScreen } from './screens/ShiftSummaryScreen';
+import { tipFor } from './screens/summaryTip';
 import { ShopScreen } from './screens/ShopScreen';
 
 beforeEach(() => {
@@ -259,6 +260,29 @@ describe('ShiftSummaryScreen', () => {
     expect(screen.getByText('Gymnasium, Kitchen')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Level up! Level 2');
     expect(screen.getByRole('button', { name: /Spend skill points/ })).toBeInTheDocument();
+    // A day with nothing to learn from says nothing more (0.23 explored is the one thing).
+    expect(screen.getByRole('note')).toHaveTextContent(/Most of the school is still unexplored/);
+  });
+
+  it('picks the costliest lesson of the day for its tip', () => {
+    const base = {
+      fired: false,
+      unitsLost: 0,
+      timesCaught: 0,
+      unitsCollected: 2,
+      exploredFraction: 0.6,
+    } as ShiftSummary;
+    expect(tipFor(base, true)).toBeNull();
+    expect(tipFor({ ...base, exploredFraction: 0.1 }, true)).toMatch(/Tap Map/);
+    expect(tipFor({ ...base, exploredFraction: 0.1 }, false)).toMatch(/Press M/);
+    expect(tipFor({ ...base, unitsCollected: 0 }, true)).toMatch(/hold ✋/);
+    expect(tipFor({ ...base, unitsCollected: 0 }, false)).toMatch(/hold E/);
+    expect(tipFor({ ...base, timesCaught: 2, unitsCollected: 0 }, false)).toMatch(/caught you/);
+    // Lost scrap outranks the rest: it's money that was already earned.
+    expect(tipFor({ ...base, unitsLost: 0.75, timesCaught: 2 }, false)).toMatch(
+      /0\.75 of scrap still in your bag was lost/,
+    );
+    expect(tipFor({ ...base, fired: true, unitsLost: 1 }, false)).toBeNull();
   });
 });
 

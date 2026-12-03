@@ -304,6 +304,9 @@ function Controls({ firstPerson }: { firstPerson: boolean }) {
         <Kbd>3</Kbd> gadgets
       </span>
       <span>
+        <Kbd>M</Kbd> map
+      </span>
+      <span>
         <Kbd>V</Kbd> view
       </span>
       <span>

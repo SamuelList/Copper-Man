@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, CSSProperties, ReactNode, Ref } from 'react';
 import styles from './components.module.css';
 
 type Variant = 'default' | 'primary' | 'ghost' | 'danger';
@@ -24,13 +24,15 @@ export function Panel({
   children,
   className,
   style,
+  ref,
 }: {
   children: ReactNode;
   className?: string;
   style?: CSSProperties;
+  ref?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div className={[styles.panel, className].filter(Boolean).join(' ')} style={style}>
+    <div ref={ref} className={[styles.panel, className].filter(Boolean).join(' ')} style={style}>
       {children}
     </div>
   );

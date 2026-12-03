@@ -3,7 +3,7 @@ import { NPCS } from '@core/content/npcs';
 import { useAppStore } from '@state/appStore';
 import { useCareerStore } from '@state/careerStore';
 import { useInputMode } from '@state/inputMode';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Panel } from '../components';
 import { SettingsList } from '../components/Settings';
 import { ViewSwitch } from '../components/ViewSwitch';
@@ -17,6 +17,11 @@ export function TitleScreen() {
   // Say it the way this player will do it: thumbs on a phone, keys at a desk.
   const touch = useInputMode((s) => s.mode === 'touch');
   const [settings, setSettings] = useState(false);
+  const settingsPanel = useRef<HTMLDivElement>(null);
+  // On a phone held sideways the settings open below the fold: bring them into view.
+  useEffect(() => {
+    if (settings) settingsPanel.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [settings]);
 
   return (
     <main className={[styles.screen, styles.center].join(' ')}>
@@ -50,7 +55,7 @@ export function TitleScreen() {
         {settings ? 'Hide settings' : 'Settings'}
       </Button>
       {settings && (
-        <Panel className={styles.how}>
+        <Panel ref={settingsPanel} className={styles.how}>
           <h2>Settings</h2>
           <SettingsList touch={touch} />
         </Panel>

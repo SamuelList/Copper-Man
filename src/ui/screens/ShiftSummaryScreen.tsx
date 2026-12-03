@@ -2,9 +2,11 @@ import { METAL_IDS, METALS } from '@core/content/metals';
 import { xpToNext } from '@core/systems/progression';
 import { useAppStore } from '@state/appStore';
 import { careerStats, useCareerStore } from '@state/careerStore';
+import { useInputMode } from '@state/inputMode';
 import { Button, Hearts, LevelBadge, Panel } from '../components';
 import { money, units } from '../format';
 import styles from './screens.module.css';
+import { tipFor } from './summaryTip';
 
 const END_LABEL = {
   time: 'Shift whistle blew',
@@ -16,11 +18,13 @@ export function ShiftSummaryScreen() {
   const go = useAppStore((s) => s.go);
   const career = useCareerStore();
   const { lastSummary: s, cash, warnings, level, xp, skillPoints, lastLevelsGained } = career;
+  const touch = useInputMode((m) => m.mode === 'touch');
   if (!s) return null;
   const maxHearts = careerStats(career).maxWarnings;
+  const tip = tipFor(s, touch);
 
   return (
-    <main className={[styles.screen, styles.center].join(' ')}>
+    <main className={[styles.screen, styles.center, styles.hub].join(' ')}>
       <h1 className={styles.heading}>Day {s.day} complete</h1>
       <p className={styles.subtitle} style={{ margin: '0.25rem 0 1rem' }}>
         {END_LABEL[s.endedBy]}
@@ -60,6 +64,11 @@ export function ShiftSummaryScreen() {
           <dd style={{ color: 'var(--good)' }}>{money(cash)}</dd>
         </dl>
       </Panel>
+      {tip && (
+        <p className={styles.tip} role="note">
+          <strong>Tip</strong> {tip}
+        </p>
+      )}
       <Panel className={styles.xpPanel}>
         <h2>Experience</h2>
         {lastLevelsGained > 0 && (

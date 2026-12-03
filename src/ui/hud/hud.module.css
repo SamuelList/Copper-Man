@@ -274,7 +274,8 @@
   font-size: 0.75rem;
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
-  background: #ffb74d22;
+  /* Amber over smoked glass: the tint alone washes out against a bright room. */
+  background: linear-gradient(#ffb74d22, #ffb74d22), rgb(10 12 16 / 0.7);
   border: 1px solid #ffb74d55;
   color: var(--warn);
 }
@@ -311,13 +312,18 @@
   border-left-color: var(--bad);
 }
 
+/* The keys, on a dark strip of their own: over a lit floor the words alone can't be read. */
 .controls {
   font-size: 0.75rem;
-  color: var(--text-dim);
+  color: #c3c9d3;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 0.9rem;
-  max-width: 380px;
+  gap: 0.35rem 0.9rem;
+  max-width: 400px;
+  padding: 0.4rem 0.6rem;
+  border-radius: 10px;
+  background: rgb(10 12 16 / 0.62);
+  text-shadow: none;
 }
 
 .banner {

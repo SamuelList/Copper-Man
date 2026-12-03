@@ -183,6 +183,31 @@ describe('ShiftSession', () => {
     expect(s.getSummary()).toMatchObject({ endedBy: 'time', unitsLost: 0.4, fired: false });
   });
 
+  it('gives one last call as the clock runs down, with what is still in the bag', () => {
+    const late = BALANCE.guidance.lastCallSeconds;
+    const s = session({ durationSeconds: late + 2 });
+    const calls = record(s, 'shift:lastCall');
+    s.bag = { ...s.bag, contents: { ...s.bag.contents, copper: 0.5 } };
+    hold(s, 1, input());
+    expect(calls).toEqual([]);
+    hold(s, 1.5, input());
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.carried).toBe(0.5);
+    expect(calls[0]!.timeLeft).toBeLessThanOrEqual(late);
+    expect(calls[0]!.timeLeft).toBeGreaterThan(late - 0.1);
+    // Only the once, however long is left.
+    hold(s, 10, input());
+    expect(calls).toHaveLength(1);
+  });
+
+  it('has no last call to give in a shift shorter than the warning', () => {
+    const s = session({ durationSeconds: 3 });
+    const calls = record(s, 'shift:lastCall');
+    hold(s, 5, input());
+    expect(s.status).toBe('ended');
+    expect(calls).toEqual([]);
+  });
+
   it('simulates a full shift on the school map without errors', () => {
     const s = new ShiftSession({
       level: SCHOOL_LEVEL,

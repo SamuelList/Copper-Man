@@ -122,6 +122,13 @@ export function describeEvent<K extends keyof ShiftEvents>(
           : `about the ${p.fixtureName?.toLowerCase() ?? 'damage'}`;
       return { text: `${p.name} the custodian radioed ${boss} ${what}!`, tone: 'bad' };
     }
+    case 'shift:lastCall': {
+      const p = payload as ShiftEvents['shift:lastCall'];
+      const left = `${Math.ceil(p.timeLeft)} seconds left`;
+      return p.carried > 0
+        ? { text: `${left}: sell what's in the bag or lose it`, tone: 'warn' }
+        : { text: `${left} on the clock`, tone: 'info' };
+    }
     case 'room:discovered': {
       const p = payload as ShiftEvents['room:discovered'];
       return { text: `Discovered: ${p.name}`, tone: 'info' };
