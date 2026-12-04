@@ -183,6 +183,14 @@ export class Dial {
       ctx.arc(48, 48, 34, start, start + Math.PI * 2 * f);
       ctx.closePath();
       ctx.fill();
+      // A rim and a hand at twelve, so that it reads as a clock even with nothing on it yet.
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(48, 48, 37, 0, Math.PI * 2);
+      ctx.moveTo(48, 48);
+      ctx.lineTo(48, 14);
+      ctx.stroke();
     }
     this.texture.needsUpdate = true;
   }

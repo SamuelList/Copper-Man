@@ -150,16 +150,17 @@ export function buildLockedDoor(
   const leaf = new THREE.Group();
   leaf.position.x = -0.44; // hinge
   root.add(leaf);
-  const wood = kit.get(PALETTE.door, { roughness: 0.6 });
-  const panel = kit.get(0x7a5c52, { roughness: 0.6 });
+  const wood = kit.get(PALETTE.oak, { roughness: 0.55 });
+  const panel = kit.get(PALETTE.oakDark, { roughness: 0.6 });
   const { brass, chrome, steel } = metals(kit);
   part(rbox(0.88, 1.5, 0.07, 0.015), wood, 0.44, 0.76, 0, leaf);
   for (const z of [-0.04, 0.04]) {
     part(rbox(0.3, 0.42, 0.015, 0.01), panel, 0.26, 0.42, z, leaf);
     part(rbox(0.3, 0.42, 0.015, 0.01), panel, 0.62, 0.42, z, leaf);
+    // Wired glass, like the doors that stand open.
     part(
       box(0.5, 0.3, 0.012),
-      kit.get(0x9ec9e8, { roughness: 0.05, metalness: 0.4 }),
+      kit.get(0x9fb0a8, { roughness: 0.16, metalness: 0.15 }),
       0.44,
       1.12,
       z,

@@ -11,7 +11,7 @@ import {
 import { onOverlay } from './layers';
 import type { MaterialKit } from './materials';
 import { metals } from './models/common';
-import { box, capsule, cyl, ico, part, rbox, sphere, torus, turn } from './models/parts';
+import { box, capsule, cyl, ico, part, rbox, slab, sphere, torus, turn } from './models/parts';
 import { crease as shadeFolds, soil, type Creasing, type Wear } from './wear';
 
 export interface HandsState {
@@ -71,6 +71,8 @@ const GRIP = { across: 0.0155, ahead: 0.0415 };
 const WRENCH_LEAN = -0.32;
 
 type Triple = readonly [number, number, number];
+/** A point on the back of a glove: across it, and ahead toward the fingers. */
+type Pair = readonly [number, number];
 
 /**
  * How a hand is held at rest, as its owner sees it (x to the right, y up, z toward you),
@@ -148,16 +150,16 @@ const FIST: Grasp = {
 
 /** Each finger from the knuckle: how long its three bones are, and how thick the glove is on it. */
 const FINGERS = [
-  { lengths: [0.0172, 0.0108, 0.0082], radius: 0.0056, set: -0.05 },
-  { lengths: [0.0186, 0.0116, 0.0086], radius: 0.0058, set: -0.0518 },
-  { lengths: [0.0172, 0.011, 0.0082], radius: 0.0055, set: -0.0502 },
-  { lengths: [0.0134, 0.0088, 0.0072], radius: 0.0049, set: -0.0462 },
+  { lengths: [0.0172, 0.0108, 0.0082], radius: 0.006, set: -0.05 },
+  { lengths: [0.0186, 0.0116, 0.0086], radius: 0.0062, set: -0.0518 },
+  { lengths: [0.0172, 0.011, 0.0082], radius: 0.0059, set: -0.0502 },
+  { lengths: [0.0134, 0.0088, 0.0072], radius: 0.0053, set: -0.0462 },
 ] as const;
 const THUMB = [0.0088, 0.0067, 0.006] as const;
 
 /** Leather that's been worked in, and painted iron that's been knocked about. */
-const GRIME: Wear = { scale: 46, amount: 0.72, tint: [0.42, 0.37, 0.3], seed: 5 };
-const RUST: Wear = { scale: 85, amount: 0.5, tint: [0.62, 0.45, 0.36], seed: 9 };
+const GRIME: Wear = { scale: 52, amount: 0.86, tint: [0.36, 0.3, 0.2], seed: 5 };
+const RUST: Wear = { scale: 85, amount: 0.62, tint: [0.58, 0.42, 0.33], seed: 9 };
 /** How the gloves and tools are shaded in their own folds: a finger's width of reach. */
 const FOLDS: Creasing = { reach: 0.018, depth: 0.9, gain: 7, tint: [0.26, 0.2, 0.15] };
 /** A tool only gathers dirt in its own nooks: round a nut, in the throat of a jaw. */
@@ -206,13 +208,15 @@ export class Hands {
     const cloth = new THREE.Color(shirt);
     const dull = (by: number) =>
       cloth.clone().lerp(new THREE.Color(0x74735f), 0.62).multiplyScalar(by).getHex();
-    const sleeve = kit.get(dull(0.74), { roughness: 0.96, flat: false });
-    const crease = kit.get(dull(0.54), { roughness: 0.96, flat: false });
-    const rib = kit.get(dull(0.4), { roughness: 1, flat: false });
-    const trim = kit.get(0x5870b8, { roughness: 0.9, flat: false });
+    const sleeve = kit.get(dull(0.52), { roughness: 0.96, flat: false });
+    const crease = kit.get(dull(0.38), { roughness: 0.96, flat: false });
+    // The cuff is the glove's own: dark knit, with a line of blue where it's sewn to the hide.
+    const rib = kit.get(0x3b4350, { roughness: 1, flat: false });
+    const ribDeep = kit.get(0x262c36, { roughness: 1, flat: false });
+    const trim = kit.get(0x4f78c4, { roughness: 0.9, flat: false });
     // Split cowhide gone the colour of the work.
-    const leather = kit.get(0xcfb37e, { roughness: 0.8, flat: false });
-    const hem = kit.get(0xa5855a, { roughness: 0.85, flat: false });
+    const leather = kit.get(0xd9b25c, { roughness: 0.78, flat: false });
+    const seam = kit.get(0x94743a, { roughness: 0.9, flat: false });
     const { steelDark, brass, chrome } = metals(kit);
 
     /** A tube along the arm (the first radius is the end toward the hand). */
@@ -232,6 +236,33 @@ export class Hands {
       }
     };
 
+    /** How high the back of a glove stands over a point of it: the dome, over the palm's block. */
+    const backAt = (across: number, ahead: number) => {
+      const dome = 1 - (across / 0.0225) ** 2 - ((ahead + 0.0275) / 0.02475) ** 2;
+      return Math.max(0.007, 0.002 + 0.0074 * Math.sqrt(Math.max(0, dome)));
+    };
+    /** A line of stitching over the back of a glove, through points given as (across, ahead). */
+    const stitch = (into: THREE.Object3D, points: readonly Pair[]) => {
+      const at = ([across, ahead]: Pair) =>
+        new THREE.Vector3(across, backAt(across, ahead) + 0.0002, ahead);
+      for (let i = 0; i < points.length - 1; i++) {
+        const from = at(points[i]!);
+        const to = at(points[i + 1]!);
+        const length = Math.round(from.distanceTo(to) * 4000) / 4000;
+        const welt = part(cyl(0.00045, 0.00045, length, 5), seam, 0, 0, 0, into);
+        welt.position.copy(from).add(to).multiplyScalar(0.5);
+        welt.quaternion.setFromUnitVectors(UP, to.sub(from).normalize());
+      }
+    };
+    /** A curve from one point to another, bowed toward a third, as `steps` straight runs. */
+    const bow = (from: Pair, by: Pair, to: Pair, steps: number) =>
+      Array.from({ length: steps + 1 }, (_, i): Pair => {
+        const t = i / steps;
+        const a = (1 - t) * (1 - t);
+        const b = 2 * t * (1 - t);
+        return [a * from[0] + b * by[0] + t * t * to[0], a * from[1] + b * by[1] + t * t * to[1]];
+      });
+
     /**
      * A work glove, modelled palm down with its fingers pointing ahead (-z) and the wrist at
      * the origin; `side` is 1 for a right hand, whose thumb is on its left.
@@ -239,6 +270,23 @@ export class Hands {
     const glove = (side: 1 | -1, grasp: Grasp) => {
       const g = new THREE.Group();
       const thumbward = -side;
+      // Stitched twice from the crook of the thumb across the back to the far side of the
+      // wrist, and gathered across the wrist.
+      for (const out of [0, 0.0013]) {
+        stitch(
+          g,
+          bow(
+            [thumbward * 0.0165, -0.035 + out],
+            [thumbward * 0.001, -0.031 + out],
+            [-thumbward * 0.0155, -0.0085 + out],
+            7,
+          ),
+        );
+      }
+      stitch(g, [
+        [-0.0145, -0.0058],
+        [0.0145, -0.0058],
+      ]);
       // The palm, the back of the hand domed over it, and the heel on the little finger's side.
       part(rbox(0.045, 0.015, 0.05, 0.007), leather, 0, -0.0005, -0.026, g);
       part(sphere(0.0225, 26, 16), leather, 0, 0.002, -0.0275, g).scale.set(1, 0.33, 1.1);
@@ -247,11 +295,20 @@ export class Hands {
         0.8,
         1.7,
       );
-      // The wrist, round so that it sits in the sleeve's cuff however the hand is turned, and
-      // the hem of the glove about it.
+      // The wrist, round so that it sits in the cuff however the hand is turned.
       part(sphere(0.0206, 14, 10), leather, 0, 0, 0.001, g);
-      g.add(tube(0.0221, 0.0224, 0.0036, hem, -0.0035));
       FINGERS.forEach((finger, i) => {
+        // The hide between one finger and the next, so there's no seeing through at the roots.
+        if (i > 0) {
+          part(
+            sphere(0.0047, 8, 6),
+            leather,
+            thumbward * (0.0224 - i * 0.0112),
+            -0.0012,
+            (finger.set + FINGERS[i - 1]!.set) / 2 - 0.0012,
+            g,
+          );
+        }
         const fan = -thumbward * (1.5 - i) * grasp.spread;
         const at = new THREE.Vector3(thumbward * (0.0168 - i * 0.0112), -0.001, finger.set);
         const points = [at.clone()];
@@ -307,17 +364,20 @@ export class Hands {
         tube(0.0246, 0.0252, 0.012, sleeve, -0.106),
         tube(0.0232, 0.0238, 0.007, crease, -0.1155),
       );
-      // The cuff: ribbed knit drawn in at the wrist, with a stripe of blue at its edge.
-      for (let i = 0; i < 6; i++) {
+      // The cuff: ribbed knit drawn in at the wrist, and the blue line at its edge.
+      for (let i = 0; i < 8; i++) {
         const wide = i % 2 === 0;
         forearm.add(
-          tube(wide ? 0.0224 : 0.0214, wide ? 0.0228 : 0.0218, 0.0038, rib, -0.1212 - i * 0.0036),
+          tube(
+            wide ? 0.0224 : 0.0215,
+            wide ? 0.0228 : 0.0219,
+            0.0034,
+            wide ? rib : ribDeep,
+            -0.1212 - i * 0.0032,
+          ),
         );
       }
-      forearm.add(
-        tube(0.0222, 0.0226, 0.0034, trim, -0.1432),
-        tube(0.0214, 0.0218, 0.003, trim, -0.1464),
-      );
+      forearm.add(tube(0.0216, 0.0221, 0.0022, trim, -0.1474));
       pivot.add(bake(forearm, kit, mixed));
 
       const hand = new THREE.Group();
@@ -372,25 +432,53 @@ export class Hands {
     const dipDark = kit.get(0x6e1712, { roughness: 0.6, metalness: 0.05, flat: false });
     const bar = kit.get(0x62605c, { roughness: 0.6, metalness: 0.4 });
     const barEdge = kit.get(0xa29f99, { roughness: 0.42, metalness: 0.5, flat: false });
-    const iron = kit.get(0x7d7a75, { roughness: 0.46, metalness: 0.45, flat: false });
+    const iron = kit.get(0x75726c, { roughness: 0.46, metalness: 0.45, flat: false });
     const ironDark = kit.get(0x55524e, { roughness: 0.6, metalness: 0.35 });
-    const paint = kit.get(0x8a5546, { roughness: 0.55, metalness: 0.15, flat: false });
+    // (What's left of its paint has gone the colour of the rust under it.)
+    const cast = kit.get(0x7b5449, { roughness: 0.58, metalness: 0.3, flat: false });
     const bright = kit.get(0xc9c5bd, { roughness: 0.32, metalness: 0.55, flat: false });
-    const hollow = kit.get(0x1b1918, { roughness: 0.95 });
-    /** A row of teeth across a jaw. */
-    const teeth = (into: THREE.Group, x: number, y: number, count: number) => {
+    // (Faceted, which is as near as a nut this size comes to knurling.)
+    const knurl = kit.get(0xb4b0a7, { roughness: 0.38, metalness: 0.55 });
+    /** A row of teeth across a jaw, centred on (x, y) and climbing by `rise` from first to last. */
+    const teeth = (into: THREE.Group, x: number, y: number, count: number, rise = 0) => {
       for (let i = 0; i < count; i++) {
+        const along = i - (count - 1) / 2;
         const tooth = part(
           box(0.0024, 0.0024, 0.0102),
           bright,
-          x + (i - (count - 1) / 2) * 0.0027,
-          y,
+          x + along * 0.0027,
+          y + (along / Math.max(1, count - 1)) * rise,
           0,
           into,
         );
         tooth.rotation.z = Math.PI / 4;
       }
     };
+    /** The hook jaw from the side: a shank, turned over at the top into a nose that points down. */
+    const HOOK = [
+      [0.0241, 0.068],
+      [0.0241, 0.1275],
+      [0.0222, 0.1345],
+      [0.0175, 0.1388],
+      [0.003, 0.1398],
+      [-0.0075, 0.1372],
+      [-0.0128, 0.1318],
+      [-0.0142, 0.1245],
+      [-0.0136, 0.1183],
+      [0.009, 0.1203],
+      [0.0129, 0.1165],
+      [0.0129, 0.068],
+    ] as const;
+    /** The heel jaw: the top of the bar, reaching out under the hook. */
+    const HEEL = [
+      [0.0066, 0.083],
+      [0.0066, 0.1068],
+      [-0.0118, 0.1052],
+      [-0.0138, 0.1012],
+      [-0.0125, 0.0975],
+      [-0.0066, 0.0955],
+      [-0.0066, 0.083],
+    ] as const;
     this.wrench = weather(
       held(
         (w) => {
@@ -402,21 +490,20 @@ export class Hands {
             part(rbox(0.0032, 0.062, 0.0088, 0.001), barEdge, edge * 0.005, 0.055, 0, w);
           }
           // The heel jaw, teeth up.
-          part(rbox(0.0142, 0.024, 0.0108, 0.0018), iron, -0.0004, 0.0945, 0, w);
-          teeth(w, -0.0004, 0.1068, 5);
-          // The housing, and the pin it rocks on.
-          part(rbox(0.038, 0.0225, 0.0156, 0.0038), paint, 0.0115, 0.0925, 0, w);
-          turn(part(cyl(0.0018, 0.0018, 0.0164, 8), bright, -0.002, 0.0878, 0, w), Math.PI / 2);
-          // The hook jaw: a shank up through the housing, turned over at the top, teeth down.
-          part(rbox(0.0112, 0.068, 0.0104, 0.002), iron, 0.0185, 0.102, 0, w);
-          part(rbox(0.035, 0.0155, 0.0112, 0.0052), iron, 0.0066, 0.1295, 0, w);
-          part(rbox(0.0165, 0.0056, 0.0108, 0.001), ironDark, 0.0006, 0.1206, 0, w);
-          teeth(w, 0.0006, 0.1176, 6);
-          part(rbox(0.0034, 0.008, 0.0108, 0.0012), hollow, 0.0185, 0.1128, 0, w);
+          part(slab('heel', HEEL, 0.0108, 0.0012), iron, 0, 0, 0, w);
+          teeth(w, -0.003, 0.1062, 6, 0.0012);
+          // The housing: cast iron that was painted once, and the pin it rocks on.
+          part(rbox(0.035, 0.016, 0.0156, 0.0034), cast, 0.009, 0.088, 0, w);
+          turn(part(cyl(0.0018, 0.0018, 0.0164, 8), bright, -0.0035, 0.0868, 0, w), Math.PI / 2);
+          // The hook jaw: up through the housing and over, teeth down.
+          part(slab('hook', HOOK, 0.0104, 0.0014), iron, 0, 0, 0, w);
+          part(rbox(0.021, 0.0034, 0.0106, 0.0008), ironDark, -0.0022, 0.1206, 0, w).rotation.z =
+            0.088;
+          teeth(w, -0.0022, 0.1188, 7, 0.0015);
           // The nut that sets the gap, knurled, and the rest of the shank hanging below it.
-          part(cyl(0.0092, 0.0092, 0.0112, 16), bright, 0.0185, 0.0752, 0, w);
-          for (const ring of [-1, 0, 1]) {
-            part(cyl(0.0095, 0.0095, 0.0011, 16), ironDark, 0.0185, 0.0752 + ring * 0.0032, 0, w);
+          part(cyl(0.0092, 0.0092, 0.0108, 16), knurl, 0.0185, 0.0735, 0, w);
+          for (const ring of [-1, 1]) {
+            part(cyl(0.0095, 0.0095, 0.0011, 16), ironDark, 0.0185, 0.0735 + ring * 0.0044, 0, w);
           }
           part(rbox(0.0088, 0.03, 0.0094, 0.0018), iron, 0.0185, 0.0545, 0, w);
           for (let i = 0; i < 7; i++) {

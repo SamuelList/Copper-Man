@@ -7,7 +7,7 @@ import {
   EYE_HEIGHT,
   headBob,
   lookBasis,
-  REST_PITCH,
+  restPitch,
   verticalFov,
   type Look,
 } from './lookMath';
@@ -31,8 +31,8 @@ export interface Stride {
  */
 export class FirstPersonCamera {
   readonly camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.03, 190);
-  private look: Look = { yaw: 0, pitch: REST_PITCH };
   private aspect = 16 / 9;
+  private look: Look = { yaw: 0, pitch: restPitch(this.aspect) };
   private phase = 0;
   private stride = 0;
   private kick = 0;
@@ -74,7 +74,7 @@ export class FirstPersonCamera {
 
   /** Start out looking along `heading`, eyes at rest. */
   face(heading: number) {
-    this.look = { yaw: heading, pitch: REST_PITCH };
+    this.look = { yaw: heading, pitch: restPitch(this.aspect) };
     this.last = null;
   }
 
@@ -89,7 +89,10 @@ export class FirstPersonCamera {
   }
 
   resize(width: number, height: number) {
-    this.aspect = width / Math.max(1, height);
+    const aspect = width / Math.max(1, height);
+    // Turn a phone on its side and your eyes keep their place relative to where they rest.
+    this.look = applyLook(this.look, 0, restPitch(aspect) - restPitch(this.aspect));
+    this.aspect = aspect;
     this.camera.aspect = this.aspect;
     this.applyFov();
   }

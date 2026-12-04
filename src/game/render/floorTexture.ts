@@ -416,28 +416,38 @@ export function createFloorPaint(level: LevelDef): THREE.CanvasTexture {
 }
 
 /**
- * Soft contact shadow where the floor meets a wall (ambient occlusion, painted once). Darkest
- * at the wall, fading out over about a third of a tile.
+ * Where the floor meets a wall: a soft contact shadow (ambient occlusion, painted once),
+ * darkest at the wall and gone a third of a tile out, and under it the wider, fainter band of
+ * dirt the mop never quite reaches.
  */
 function wallShadows(ctx: Ctx, level: LevelDef) {
-  const reach = PX * 0.32;
   const isWall = (c: number, r: number) => tileAt(level, c, r) === 'wall';
-  const shade = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number) => {
+  const shade = (x0: number, y0: number, x1: number, y1: number, depth: number) => {
     const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, 'rgb(86,0,0)');
+    g.addColorStop(0, `rgb(${depth},0,0)`);
     g.addColorStop(1, 'rgb(0,0,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(rx, ry, Math.abs(x1 - x0) || PX, Math.abs(y1 - y0) || PX);
+    ctx.fillRect(
+      Math.min(x0, x1),
+      Math.min(y0, y1),
+      Math.abs(x1 - x0) || PX,
+      Math.abs(y1 - y0) || PX,
+    );
   };
-  for (let row = 0; row < level.rows; row++) {
-    for (let col = 0; col < level.cols; col++) {
-      if (isWall(col, row)) continue;
-      const x = col * PX;
-      const y = row * PX;
-      if (isWall(col, row - 1)) shade(x, y, x, y + reach, x, y);
-      if (isWall(col, row + 1)) shade(x, y + PX, x, y + PX - reach, x, y + PX - reach);
-      if (isWall(col - 1, row)) shade(x, y, x + reach, y, x, y);
-      if (isWall(col + 1, row)) shade(x + PX, y, x + PX - reach, y, x + PX - reach, y);
+  for (const { reach, depth } of [
+    { reach: PX * 0.36, depth: 92 },
+    { reach: PX * 0.95, depth: 30 },
+  ]) {
+    for (let row = 0; row < level.rows; row++) {
+      for (let col = 0; col < level.cols; col++) {
+        if (isWall(col, row)) continue;
+        const x = col * PX;
+        const y = row * PX;
+        if (isWall(col, row - 1)) shade(x, y, x, y + reach, depth);
+        if (isWall(col, row + 1)) shade(x, y + PX, x, y + PX - reach, depth);
+        if (isWall(col - 1, row)) shade(x, y, x + reach, y, depth);
+        if (isWall(col + 1, row)) shade(x + PX, y, x + PX - reach, y, depth);
+      }
     }
   }
 }
@@ -506,6 +516,13 @@ float copperBlotch( vec2 p ) {
     mix( copperHash( cell + vec2( 0.0, 1.0 ) ), copperHash( cell + vec2( 1.0, 1.0 ) ), f.x ),
     f.y );
 }
+// Specks of grit, 0..1: one to a unit square at most, each where it happened to land.
+float copperSpeck( vec2 p ) {
+  vec2 cell = floor( p );
+  vec2 spot = 0.3 + 0.4 * vec2( copperHash( cell + 3.7 ), copperHash( cell + 9.1 ) );
+  float size = 0.07 + 0.2 * copperHash( cell + 5.9 );
+  return step( 0.5, copperHash( cell + 17.3 ) ) * ( 1.0 - smoothstep( size * 0.5, size, length( fract( p ) - spot ) ) );
+}
 // The room a tile is in, as its rectangle on the plan (see roomRects).
 vec4 copperRoom( vec2 at ) {
   return floor( texture2D( uRoomRects, ( floor( at ) + 0.5 ) / uMapSize ) * 255.0 + 0.5 );
@@ -530,8 +547,21 @@ const FLOOR_SURFACE = /* glsl */ `
   float copperPolish = 1.0 - smoothstep( 0.3, 0.6, roughnessFactor );
   float copperWear = copperBlotch( copperTile * 0.83 + 3.1 ) * 0.5 + copperBlotch( copperTile * 2.9 ) * 0.32 + copperBlotch( copperTile * vec2( 3.1, 11.0 ) ) * 0.18;
   roughnessFactor = clamp( roughnessFactor + ( copperWear - 0.42 ) * 0.4 * copperPolish, 0.045, 1.0 );
-  diffuseColor.rgb *= 1.0 - 0.2 * smoothstep( 0.45, 0.9, copperWear ) * copperPolish;
+  diffuseColor.rgb *= 1.0 - 0.3 * smoothstep( 0.4, 0.9, copperWear ) * copperPolish;
+  // And up close there's grit trodden into the wax: specks, thickest where it's grubbiest. They
+  // are smaller than a pixel a few steps off, so they fade out before they can shimmer.
+  float copperNearby = 1.0 - smoothstep( 0.006, 0.024, fwidth( copperTile.x ) + fwidth( copperTile.y ) );
+  if ( copperNearby > 0.0 ) {
+    float copperGrit = max( copperSpeck( copperTile * 19.0 + 4.1 ), copperSpeck( copperTile * 43.0 ) * 0.8 );
+    diffuseColor.rgb *= 1.0 - 0.42 * copperGrit * ( 0.35 + 0.65 * copperWear ) * copperPolish * copperNearby;
+  }
   vec3 copperPaint = texture2D( uFloorPaint, vec2( copperTile.x / uMapSize.x, 1.0 - copperTile.y / uMapSize.y ) ).rgb;
+  // A room's name stencilled on its floor is there to be read from above; from inside the room
+  // it's a few stray marks seen edge on. What's left is the heavy paint: court lines in the gym
+  // and the parking bay outside.
+  float copperLined = max( step( abs( copperKind - ${FLOOR_KINDS.indexOf('gym')}.0 ), 0.5 ), step( copperKind, 0.5 ) );
+  copperPaint.g = mix( copperPaint.g, max( copperPaint.g - 0.14, 0.0 ) * 1.16 * copperLined, uRoofed );
+  copperPaint.b *= 1.0 - uRoofed;
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.8, 0.76, 0.64 ), copperPaint.g );
   diffuseColor.rgb *= ( 1.0 - copperPaint.r ) * ( 1.0 - copperPaint.b );
   roughnessFactor = mix( roughnessFactor, 0.6, copperPaint.g );

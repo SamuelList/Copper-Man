@@ -145,8 +145,8 @@ function StatusChip() {
 }
 
 /**
- * Phone HUD: a slim row of glass chips across the top (two rows in portrait), and under it what
- * to do next beside where you are, which is also the way to the map.
+ * Phone HUD: a slim row of glass chips across the top (two rows on an upright phone), and under
+ * it what to do next, beside the way to the map.
  */
 export function TouchBar() {
   const ready = useShiftStore((s) => s.snapshot !== null);

@@ -127,7 +127,7 @@ describe('lighting layout', () => {
     expect(brightness(tileFill(level, 3, 2))).toBeCloseTo(hall);
   });
 
-  it('sets panels into the ceiling grid: across a hallway, down the length of other rooms', () => {
+  it('sets panels into the ceiling grid, end on to the length of their room', () => {
     const lamps = lampLayout(SCHOOL_LEVEL);
     const rooms = new Map(SCHOOL_LEVEL.rooms.map((r) => [r.id, r]));
     const onGrid = (v: number) => expect(v * 2).toBeCloseTo(Math.round(v * 2), 6);
@@ -150,9 +150,7 @@ describe('lighting layout', () => {
       expect([w, h].sort()).toEqual([0.5, 1]);
       const roomRunsEastWest = room.rect.w >= room.rect.h;
       const panelRunsEastWest = w > h;
-      expect(panelRunsEastWest, room.id).toBe(
-        room.kind === 'hallway' ? !roomRunsEastWest : roomRunsEastWest,
-      );
+      expect(panelRunsEastWest, room.id).toBe(roomRunsEastWest);
       // All of it over the room's own floor.
       expect(rect.x0).toBeGreaterThanOrEqual(room.rect.col);
       expect(rect.y0).toBeGreaterThanOrEqual(room.rect.row);

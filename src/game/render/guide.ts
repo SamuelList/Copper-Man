@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { toWorld } from './coords';
 import { onOverlay } from './layers';
 import { asOverlay } from './materials';
-import { CHEVRON, CHEVRON_FILL, headingAt, inflate, ribbon, soften } from './trailMath';
+import { CHEVRON, CHEVRON_FILL, headingAt, inflate, ribbon, soften, type Point } from './trailMath';
 
 /** The last chevron stops this short of the goal (pixels), and the arrow at the end this short. */
 const SHORT_OF_GOAL = TILE_SIZE * 0.55;
@@ -30,21 +30,25 @@ export interface TrailStyle {
   /** How far apart they are, tiles, and how many of them at most. */
   spacing: number;
   marks: number;
-  /** The chevron itself, the thin line round it, and the edge outside that. */
+  /** The chevron itself, the band round it, and the edge outside that. */
   fill: Paint;
   line: Paint;
   rim: Paint;
+  /** How far out from the chevron the band ends, the edge ends, and its glow dies away, tiles. */
+  edges: readonly [number, number, number];
   /** How strongly the edge spills out past itself, 0 to 1 of its own alpha. */
   halo: number;
-  /** The arrow that finishes the trail where it reaches what it leads to. */
+  /** The arrow that finishes the trail where it reaches what it leads to, and its size. */
   arrow: Paint;
+  arrowScale: number;
 }
 
 /**
  * From above they're small on the screen: copper, with a dark edge so they show on a pale
  * floor. From eye height they're squashed flat by the angle you see them at, so they're drawn
- * bigger, much longer than wide (as arrows painted on a road are) and further apart, pale
- * with a lit edge that carries down a long hall.
+ * narrow and three times as long as wide (as arrows painted on a road are), which the angle
+ * turns back into a chevron: cream, in a dark surround with a thin lit line round it, like a
+ * sign let into the floor. Nothing in it is bright enough to bloom.
  */
 export const TRAIL_STYLES = {
   iso: {
@@ -56,28 +60,40 @@ export const TRAIL_STYLES = {
     fill: [1.08, 0.8, 0.44, 1],
     line: [0, 0, 0, 0.72],
     rim: [0, 0, 0, 0.72],
+    edges: [0.009, 0.03, 0.075],
     halo: 0.5,
     arrow: [1.08, 0.8, 0.44, 0.95],
+    arrowScale: 0.75,
   },
   fps: {
-    near: 1.55,
-    scale: 0.78,
-    stretch: 1.6,
-    spacing: 0.85,
-    marks: 9,
-    fill: [1.02, 0.95, 0.8, 0.82],
-    line: [0.1, 0.12, 0.14, 0.55],
-    rim: [0.95, 1.5, 1.7, 0.95],
-    halo: 0.42,
-    arrow: [1.15, 1.45, 1.55, 0.85],
+    near: 1.3,
+    scale: 0.46,
+    stretch: 2.5,
+    spacing: 0.6,
+    marks: 12,
+    fill: [0.86, 0.76, 0.54, 0.9],
+    line: [0.04, 0.05, 0.06, 0.5],
+    rim: [0.62, 0.86, 0.9, 0.95],
+    edges: [0.028, 0.04, 0.066],
+    halo: 0.3,
+    arrow: [0.86, 0.8, 0.62, 0.8],
+    arrowScale: 0.8,
   },
 } as const satisfies Record<string, TrailStyle>;
 
 /**
  * A chevron is its outline four times over, each a little bigger than the last: the shape
- * itself, a thin line round it, the edge, and where the edge's glow has faded to nothing.
+ * itself, the band round it, the edge, and where the edge's glow has faded to nothing. They're
+ * grown at the size they're drawn, so each is as wide all the way round however the chevron is
+ * stretched.
  */
-const RINGS = [CHEVRON, inflate(CHEVRON, 0.012), inflate(CHEVRON, 0.04), inflate(CHEVRON, 0.1)];
+function ringsOf(style: TrailStyle): readonly (readonly Point[])[] {
+  const shape = CHEVRON.map(([along, across]): Point => [
+    along * style.scale * style.stretch,
+    across * style.scale,
+  ]);
+  return [shape, ...style.edges.map((by) => inflate(shape, by))];
+}
 const CORNERS = CHEVRON.length;
 /** What a point of a chevron is painted with. */
 type Coat = 'fill' | 'line' | 'rim' | 'halo' | 'clear';
@@ -134,6 +150,8 @@ export class GuideTrail {
   private readonly colors: Float32Array;
   /** Where the chevrons start in the buffers: the arrow comes first. */
   private readonly marksAt = ARROW_POINTS;
+  /** The chevron of each style drawn so far (see `ringsOf`). */
+  private readonly rings = new Map<TrailStyle, readonly (readonly Point[])[]>();
 
   constructor() {
     const points = ARROW_POINTS + MAX_MARKS * POINTS.length;
@@ -199,6 +217,8 @@ export class GuideTrail {
     // They slide forward one spacing and start over: the same picture, so it never jumps.
     const slide = (time * FLOW) % spacing;
     const marks = end > first ? marksAlong(route, first + slide, spacing, style.marks) : [];
+    let rings = this.rings.get(style);
+    if (!rings) this.rings.set(style, (rings = ringsOf(style)));
     let drawn = 0;
     for (const mark of marks) {
       if (mark.along > end) break;
@@ -214,9 +234,7 @@ export class GuideTrail {
       const z = toWorld(mark.y);
       let v = this.marksAt + drawn * POINTS.length;
       for (const point of POINTS) {
-        const [along, across] = RINGS[point.ring]![point.corner]!;
-        const lx = along * style.scale * style.stretch;
-        const lz = across * style.scale;
+        const [lx, lz] = rings[point.ring]![point.corner]!;
         this.positions[v * 3] = x + lx * cos - lz * sin;
         this.positions[v * 3 + 1] = LIFT;
         this.positions[v * 3 + 2] = z + lx * sin + lz * cos;
@@ -258,8 +276,8 @@ export class GuideTrail {
       sampled.map((m) => [toWorld(m.x), toWorld(m.y)] as const),
       10,
     );
-    const line = ribbon(path, ARROW.half * style.scale);
-    const glow = ribbon(path, ARROW.glow * style.scale);
+    const line = ribbon(path, ARROW.half * style.arrowScale);
+    const glow = ribbon(path, ARROW.glow * style.arrowScale);
     const [r, g, b, a] = style.arrow;
     const put = (v: number, at: readonly [number, number], solid: number) => {
       this.positions[v * 3] = at[0];
@@ -281,8 +299,8 @@ export class GuideTrail {
     const last = ARROW.steps - 1;
     const tip = path[last]!;
     const [dx, dy] = headingAt(path, last);
-    const head = ARROW.head * style.scale;
-    const barb = ARROW.barb * style.scale;
+    const head = ARROW.head * style.arrowScale;
+    const barb = ARROW.barb * style.arrowScale;
     const v = ARROW.steps * 4;
     put(v, [tip[0] + dx * head * 0.62, tip[1] + dy * head * 0.62], 1);
     put(v + 1, [tip[0] - dx * head * 0.38 - dy * barb, tip[1] - dy * head * 0.38 + dx * barb], 1);
@@ -323,8 +341,12 @@ export class GoalBeacon {
     ctx.fill();
     this.texture = new THREE.CanvasTexture(c);
     this.texture.colorSpace = THREE.SRGBColorSpace;
+    // (It writes no depth: the corners of its square are empty, and ambient occlusion would
+    // shade the wall behind as though a card hung there.)
     this.sprite = new THREE.Sprite(
-      asOverlay(new THREE.SpriteMaterial({ map: this.texture, transparent: true })),
+      asOverlay(
+        new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthWrite: false }),
+      ),
     );
     this.sprite.renderOrder = 19;
     this.sprite.visible = false;
@@ -353,6 +375,11 @@ const GLINTS = 40;
 /** How big a glint is on screen, CSS pixels. */
 const GLINT_SIZE = 20;
 
+/** Through your own eyes a glint floats this far in front of its fixture, tiles… */
+const GLINT_FORWARD = 0.45;
+/** …but never nearer your face than this: your hands are nearer still, and cover it. */
+const GLINT_CLEAR = 0.32;
+
 /**
  * A glint of copper on each thing that's worth stripping right now, so they can be told from
  * the furniture at a glance. One draw call for the lot.
@@ -362,6 +389,8 @@ export class ScrapGlints {
   private readonly positions = new Float32Array(GLINTS * 3);
   private readonly colors = new Float32Array(GLINTS * 3);
   private readonly texture: THREE.CanvasTexture;
+  /** How far each glint is pulled toward the eye, and the nearest it may come (tiles). */
+  private readonly pull = { value: new THREE.Vector2(0, GLINT_CLEAR) };
   private count = 0;
 
   constructor() {
@@ -392,22 +421,44 @@ export class ScrapGlints {
     geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
     geometry.setDrawRange(0, 0);
-    this.points = new THREE.Points(
-      geometry,
-      new THREE.PointsMaterial({
-        map: this.texture,
-        vertexColors: true,
-        size: GLINT_SIZE,
-        sizeAttenuation: false,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        depthTest: false,
-      }),
-    );
+    const material = new THREE.PointsMaterial({
+      map: this.texture,
+      vertexColors: true,
+      size: GLINT_SIZE,
+      sizeAttenuation: false,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+    });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uGlintPull = this.pull;
+      shader.vertexShader = shader.vertexShader
+        .replace('void main() {', 'uniform vec2 uGlintPull;\nvoid main() {')
+        .replace(
+          '#include <project_vertex>',
+          /* glsl */ `
+          vec4 mvPosition = modelViewMatrix * vec4( transformed, 1.0 );
+          float glintAway = length( mvPosition.xyz );
+          mvPosition.xyz *= 1.0 - min( uGlintPull.x, max( 0.0, glintAway - uGlintPull.y ) ) / max( glintAway, 1e-4 );
+          gl_Position = projectionMatrix * mvPosition;
+          `,
+        );
+    };
+    this.points = new THREE.Points(geometry, material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 18;
     onOverlay(this.points);
+  }
+
+  /**
+   * From above a glint shows through whatever it's on. Through your own eyes it hangs in front
+   * of the thing instead, where a wall or your own hands can come between: a spark that drew
+   * over the wrench you're holding would look like a fault.
+   */
+  setFirstPerson(on: boolean) {
+    (this.points.material as THREE.PointsMaterial).depthTest = on;
+    this.pull.value.x = on ? GLINT_FORWARD : 0;
   }
 
   /** Points are sized in device pixels: keep them the same size on screen at any sharpness. */

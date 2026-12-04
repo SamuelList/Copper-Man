@@ -11,6 +11,9 @@ export const PALETTE = {
   wallTop: 0x4a4540,
   wallDado: 0x88ada6,
   door: 0x8d6e63,
+  /** Classroom doors: honey oak, darker where it's been routed. */
+  oak: 0xa77a4c,
+  oakDark: 0x70492c,
   brass: 0xd4af37,
   skin: 0xf1c27d,
   bossSuit: 0x3f4a52,
@@ -45,7 +48,7 @@ export const PALETTE = {
 /** Floor colours per room kind: [base, accent]. */
 export const FLOORS: Record<RoomKind | 'doorway', [number, number]> = {
   exterior: [0x494c51, 0x54585e],
-  hallway: [0xaea899, 0x8f897c],
+  hallway: [0xa8a69b, 0x8c877b],
   classroom: [0xb98c5a, 0xa57a4c],
   restroom: [0xe3eaec, 0xbfcbd0],
   closet: [0x8e9196, 0x80838a],
@@ -58,7 +61,7 @@ export const FLOORS: Record<RoomKind | 'doorway', [number, number]> = {
   cafeteria: [0xe8e2d0, 0xc9442f],
   kitchen: [0xb33a2e, 0x9e3328],
   mechanical: [0x6b6f73, 0x5c6064],
-  doorway: [0xa1887f, 0x8d6e63],
+  doorway: [0x8f867b, 0x756c61],
 };
 
 /** Shirt colours for students so the crowd isn't uniform. */

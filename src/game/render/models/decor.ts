@@ -37,6 +37,15 @@ const chalkTexture = () =>
     ctx.stroke();
   });
 
+/**
+ * How high the middle of a chalkboard hangs. Its top rail has to leave the wall above it to the
+ * clock, which in turn has to clear the ceiling: a 1.6 wall has room for both and no more.
+ */
+const BOARD_MIDDLE = 0.96;
+/** Where a wall clock's middle is, and how far out its rim reaches. */
+const CLOCK_HEIGHT = 1.455;
+const CLOCK_RADIUS = 0.085;
+
 /** One tile-wide slice of a chalkboard: `index` of `count` slices share one painted board. */
 export function chalkboardSlice(kit: MaterialKit, index: number, count: number): THREE.Object3D {
   const g = new THREE.Group();
@@ -50,21 +59,21 @@ export function chalkboardSlice(kit: MaterialKit, index: number, count: number):
     board,
     kit.get(0xffffff, { map: chalkTexture(), roughness: 0.95 }),
     0,
-    1.02,
+    BOARD_MIDDLE,
     0.02,
     g,
   );
   surface.castShadow = false;
   const wood = kit.get(0x8d6240, { roughness: 0.7 });
-  part(box(1, 0.05, 0.04), wood, 0, 1.35, 0.02, g);
-  part(box(1, 0.05, 0.04), wood, 0, 0.69, 0.02, g);
-  part(box(1, 0.025, 0.07), wood, 0, 0.665, 0.04, g);
-  if (index === 0) part(box(0.05, 0.7, 0.04), wood, -0.475, 1.02, 0.02, g);
-  if (index === count - 1) part(box(0.05, 0.7, 0.04), wood, 0.475, 1.02, 0.02, g);
+  part(box(1, 0.05, 0.04), wood, 0, BOARD_MIDDLE + 0.33, 0.02, g);
+  part(box(1, 0.05, 0.04), wood, 0, BOARD_MIDDLE - 0.33, 0.02, g);
+  part(box(1, 0.025, 0.07), wood, 0, BOARD_MIDDLE - 0.355, 0.04, g);
+  if (index === 0) part(box(0.05, 0.7, 0.04), wood, -0.475, BOARD_MIDDLE, 0.02, g);
+  if (index === count - 1) part(box(0.05, 0.7, 0.04), wood, 0.475, BOARD_MIDDLE, 0.02, g);
   // Chalk and an eraser on the tray.
   if (index === Math.floor(count / 2)) {
-    part(rbox(0.12, 0.035, 0.05, 0.01), kit.get(0x5d4037), 0.2, 0.695, 0.045, g);
-    part(box(0.07, 0.015, 0.015), kit.get(0xffffff), -0.1, 0.685, 0.05, g);
+    part(rbox(0.12, 0.035, 0.05, 0.01), kit.get(0x5d4037), 0.2, BOARD_MIDDLE - 0.325, 0.045, g);
+    part(box(0.07, 0.015, 0.015), kit.get(0xffffff), -0.1, BOARD_MIDDLE - 0.335, 0.05, g);
   }
   return g;
 }
@@ -150,19 +159,19 @@ export const DECOR: Record<string, DecorBuilder> = {
   clock: (kit) => {
     const g = new THREE.Group();
     part(
-      torus(0.115, 0.016, 6, 20),
+      torus(CLOCK_RADIUS, 0.012, 6, 20),
       kit.get(0x263238, { roughness: 0.4, metalness: 0.4 }),
       0,
-      1.44,
-      0.02,
+      CLOCK_HEIGHT,
+      0.016,
       g,
     );
     part(
-      disc(0.111, 20),
+      disc(CLOCK_RADIUS - 0.003, 20),
       kit.get(0xffffff, { map: clockFace(), roughness: 0.5 }),
       0,
-      1.44,
-      0.025,
+      CLOCK_HEIGHT,
+      0.02,
       g,
     ).castShadow = false;
     return g;

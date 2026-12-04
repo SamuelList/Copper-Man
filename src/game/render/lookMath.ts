@@ -16,10 +16,15 @@ export interface Look {
 export const MAX_PITCH = (80 * Math.PI) / 180;
 
 /**
- * Where your eyes rest when nothing has them: a little below level, the way people walk, so the
- * floor ahead and the trail on it take up more of the view than the ceiling does.
+ * Where your eyes rest when nothing has them: below level, the way people walk, so the floor
+ * ahead and the trail on it take up more of the view than the ceiling does. A view taller than
+ * it is wide (`aspect` is its width over its height) shows far more above and below for the same
+ * view across, so on a phone held upright they rest lower still.
  */
-export const REST_PITCH = (-8.5 * Math.PI) / 180;
+export function restPitch(aspect: number): number {
+  const upright = Math.max(0, Math.min(1, (1.4 - aspect) / 0.8));
+  return (-(13 + 6 * upright) * Math.PI) / 180;
+}
 
 /** Height of the worker's eyes, tiles. */
 export const EYE_HEIGHT = 0.92;

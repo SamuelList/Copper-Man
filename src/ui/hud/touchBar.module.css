@@ -321,25 +321,43 @@
   height: 16px;
 }
 
-/* Portrait phones: two rows (clock + cash on top, bag + detection below). */
+/*
+ * Upright phones: two rows. The clock and where you are share the top with who has noticed you,
+ * and the bag sits under them beside the takings. That leaves a room's whole name its width;
+ * only while somebody has noticed you does it give way, to the word that says so.
+ */
 @media (max-width: 560px) {
   .bar {
-    grid-template-columns: auto 1fr auto auto auto;
+    grid-template-columns: auto 1fr auto auto;
     grid-template-areas:
-      'shift shift status view pause'
-      'bag detect detect detect detect'
-      'under under under under under';
+      'shift detect view pause'
+      'bag status status status'
+      'under under under under';
   }
 
   .detect {
     justify-self: end;
+    min-width: max-content;
   }
 }
 
-/* The narrowest phones: the clock matters more than where you are. */
+/*
+ * The narrowest phones: the clock matters more than where you are, and the takings more than
+ * the XP (the summary counts that up anyway). Both meters give up some of their length too, so
+ * that a word beside one ("Noticed") or a good night's cash never pushes a chip into the next.
+ */
 @media (max-width: 359px) {
-  .room {
+  .room,
+  .status > :last-child {
     display: none;
+  }
+
+  .meter {
+    width: 26px;
+  }
+
+  .bagBar {
+    width: 34px;
   }
 }
 

@@ -118,6 +118,11 @@ export interface Grain {
    * has no way to show. Bare metal takes it; anything rough barely does.
    */
   glint?: number;
+  /**
+   * For something held: how deep the dirt worked into it goes, 0..1. Dirt lies in broader
+   * patches than the grain does, so this is a second, wider look at the same texture.
+   */
+  grime?: number;
 }
 
 /** Everyday scenery: lockers, desks, pipes. A repeat is half a tile. */
@@ -132,6 +137,7 @@ const HELD_GRAIN: Grain = {
   rough: 0.6,
   relief: 0.00013,
   glint: 2.6,
+  grime: 0.62,
 };
 
 export interface SurfacePatch {
@@ -270,6 +276,11 @@ float copperTilt = 0.0;
     }
     vec4 copperGrain = textureGrad( uGrain, copperGrainUv, copperGrainUx, copperGrainUy );
     diffuseColor.rgb *= 1.0 + ( copperGrain.r * 2.0 - 1.0 ) * ( COPPER_GRAIN_TONE * uGrainOn );
+    #ifdef COPPER_GRIME
+      // Handled things are dirtiest in patches a knuckle or two across.
+      float copperGrime = textureGrad( uGrain, copperGrainUv * 0.29 + 0.37, copperGrainUx * 0.29, copperGrainUy * 0.29 ).r;
+      diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.46, 0.4, 0.31 ), smoothstep( 0.53, 0.41, copperGrime ) * ( COPPER_GRIME * uGrainOn ) );
+    #endif
     roughnessFactor = clamp( roughnessFactor + ( copperGrain.g - 0.5 ) * ( COPPER_GRAIN_ROUGH * uGrainOn ), 0.05, 1.0 );
     // Its fine texture tips the surface. How much the height changes from one pixel to the
     // next, turned into a lean of the normal (after Mikkelsen, which wants no tangents).
@@ -382,6 +393,7 @@ export function shadeWithWorld<T extends THREE.Material>(
           grain.held
             ? `#define COPPER_GRAIN_HELD\n#define COPPER_GLINT ${glslFloat(grain.glint ?? 0)}`
             : '',
+          grain.grime ? `#define COPPER_GRIME ${glslFloat(grain.grime)}` : '',
           `#define COPPER_GRAIN_TONE ${glslFloat(grain.tone)}`,
           `#define COPPER_GRAIN_ROUGH ${glslFloat(grain.rough)}`,
           // (The texture holds slopes as a share of `GRAIN_SLOPE`, either way from the middle.)
@@ -416,7 +428,7 @@ export function shadeWithWorld<T extends THREE.Material>(
   };
   const flags = `${options.blocks ? 1 : 0}${options.joined ? 1 : 0}${options.mixed ? 1 : 0}`;
   const grained = grain
-    ? `${grain.scale}/${grain.held ? 1 : 0}/${grain.tone}/${grain.rough}/${grain.relief}/${grain.glint ?? 0}`
+    ? `${grain.scale}/${grain.held ? 1 : 0}/${grain.tone}/${grain.rough}/${grain.relief}/${grain.glint ?? 0}/${grain.grime ?? 0}`
     : '';
   const key = `copper:${reach}:${flags}:${options.band ?? 0}:${options.bounce ?? 0}:${grained}:${patch?.key ?? ''}`;
   material.customProgramCacheKey = () => key;

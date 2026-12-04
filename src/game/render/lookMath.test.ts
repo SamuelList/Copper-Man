@@ -8,7 +8,7 @@ import {
   lookBasis,
   lookToward,
   MAX_PITCH,
-  REST_PITCH,
+  restPitch,
   verticalFov,
 } from './lookMath';
 
@@ -48,15 +48,26 @@ describe('first-person look math', () => {
     expect(bearingTo(eye, Math.PI * 0.9, { x: 0, y: 100 })).toBeCloseTo(Math.PI * 0.1);
   });
 
-  it('rests looking a little down: the floor a few steps ahead, not your feet', () => {
-    expect(REST_PITCH).toBeLessThan(0);
-    // Dead centre of the view meets the floor between four and ten tiles off.
-    const meets = EYE_HEIGHT / Math.tan(-REST_PITCH);
-    expect(meets).toBeGreaterThan(4);
-    expect(meets).toBeLessThan(10);
-    // And from there you can still tip the view a long way either way.
-    expect(applyLook({ yaw: 0, pitch: REST_PITCH }, 0, -1).pitch).toBeCloseTo(REST_PITCH - 1);
-    expect(applyLook({ yaw: 0, pitch: REST_PITCH }, 0, 1).pitch).toBeCloseTo(REST_PITCH + 1);
+  it('rests looking down a little: the floor a few steps ahead, not your feet', () => {
+    for (const aspect of [21 / 9, 16 / 9, 4 / 3, 1, 9 / 16, 9 / 19.5]) {
+      const rest = restPitch(aspect);
+      expect(rest).toBeLessThan(0);
+      // Dead centre of the view meets the floor a few tiles off, never at your toes.
+      const meets = EYE_HEIGHT / Math.tan(-rest);
+      expect(meets).toBeGreaterThan(2.5);
+      expect(meets).toBeLessThan(6);
+      // And from there you can still tip the view a long way either way.
+      expect(applyLook({ yaw: 0, pitch: rest }, 0, -1).pitch).toBeCloseTo(rest - 1);
+      expect(applyLook({ yaw: 0, pitch: rest }, 0, 1).pitch).toBeCloseTo(rest + 1);
+    }
+  });
+
+  it('rests lower the taller the view, and the same on any wide screen', () => {
+    expect(restPitch(16 / 9)).toBeCloseTo(restPitch(21 / 9));
+    expect(restPitch(16 / 9)).toBeCloseTo(restPitch(3 / 2));
+    expect(restPitch(1)).toBeLessThan(restPitch(16 / 9));
+    expect(restPitch(9 / 16)).toBeLessThan(restPitch(1));
+    expect(restPitch(9 / 16)).toBeCloseTo(restPitch(9 / 19.5));
   });
 
   it('faces what you start working on', () => {

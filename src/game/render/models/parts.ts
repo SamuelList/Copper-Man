@@ -53,6 +53,32 @@ export const plane = (w: number, h: number) =>
 export const ico = (r: number, detail = 0) =>
   geo(`ico:${r}:${detail}`, () => new THREE.IcosahedronGeometry(r, detail));
 
+/**
+ * A flat piece cut to an outline: `points` are its corners in order (x, y), and it is `depth`
+ * thick, centred on z, its edges eased by `bevel`. For shapes a box can't make: a hooked jaw.
+ */
+export const slab = (
+  key: string,
+  points: readonly (readonly [number, number])[],
+  depth: number,
+  bevel = 0,
+) =>
+  geo(`slab:${key}:${depth}:${bevel}`, () => {
+    const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+    const g = new THREE.ExtrudeGeometry(shape, {
+      depth: depth - bevel * 2,
+      steps: 1,
+      curveSegments: 1,
+      bevelEnabled: bevel > 0,
+      bevelThickness: bevel,
+      bevelSize: bevel,
+      bevelOffset: -bevel,
+      bevelSegments: 1,
+    });
+    g.translate(0, 0, -(depth - bevel * 2) / 2);
+    return g;
+  });
+
 /** Surface of revolution around Y from (radius, height) pairs, e.g. a toilet bowl. */
 export const lathe = (key: string, points: readonly [number, number][], seg = 16) =>
   geo(

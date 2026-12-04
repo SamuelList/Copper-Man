@@ -210,14 +210,13 @@ const BULB = 0.09;
 
 /**
  * The lit face of a lamp's fitting. A panel takes the place of two ceiling panels, so it sits in
- * the ceiling's grid (up to a quarter of a tile from where its pool is centred): across a
- * hallway, where a row of them reads as rungs of light, and down the length of any other room.
+ * the ceiling's grid (up to a quarter of a tile from where its pool is centred), end on to the
+ * length of its room: down a hallway they make one broken line of light to walk under.
  */
 export function fittingRect(lamp: Lamp, room: RoomDef): PlanRect {
   if (lamp.fitting === 'bulb')
     return { x0: lamp.x - BULB, y0: lamp.y - BULB, x1: lamp.x + BULB, y1: lamp.y + BULB };
-  const lengthways = room.rect.w >= room.rect.h;
-  const alongX = room.kind === 'hallway' ? !lengthways : lengthways;
+  const alongX = room.rect.w >= room.rect.h;
   const w = alongX ? PANEL.long : PANEL.short;
   const h = alongX ? PANEL.short : PANEL.long;
   const snap = (v: number) => Math.round(v / CEILING_GRID) * CEILING_GRID;

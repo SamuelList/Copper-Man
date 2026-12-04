@@ -47,7 +47,7 @@ export const LOOKS: Record<ViewMode, ViewLook> = {
   },
   fps: {
     exposure: 0.68,
-    bloom: 1.15,
+    bloom: 0.85,
     bloomThreshold: 0.9,
     ao: 0.9,
     aoRadius: 0.45,
@@ -55,11 +55,11 @@ export const LOOKS: Record<ViewMode, ViewLook> = {
     contrast: 1.15,
     vignette: 0.42,
     tilt: 0,
-    aberration: 0.006,
+    aberration: 0.0025,
     grain: 0.026,
     shadowTint: [0.99, 0.99, 1.01],
     highlightTint: [1.05, 1.02, 0.95],
-    mirror: 1.1,
+    mirror: 1.4,
     adaptation: 1.1,
   },
 };

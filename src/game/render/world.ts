@@ -73,10 +73,11 @@ const SKY_LIGHT = { above: 0xe3ecff, below: 0x40362c, intensity: 0.95 };
  */
 const ROOM_LIGHT = { above: 0xfff3df, below: 0x6f6657, intensity: 1.2 };
 /**
- * The air indoors, in first person: its colour in a fully lit room (brighter than white, so
- * the far end of a long hall glows) and how thick it is, about a third gone at 20 tiles.
+ * The air indoors, in first person: its colour in a fully lit room (a pale grey, so the far
+ * end of a long hall fades into light rather than dark) and how thick it is, about a third
+ * gone at 20 tiles.
  */
-const ROOM_HAZE = { color: [1.22, 1.18, 1.08], density: 0.03 } as const;
+const ROOM_HAZE = { color: [0.86, 0.86, 0.83], density: 0.03 } as const;
 /** The air out of doors: thinner, and the colour of the horizon. */
 const OUTDOOR_HAZE = 0.011;
 

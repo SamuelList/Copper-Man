@@ -564,6 +564,7 @@ export class GameEngine {
     const firstPerson = mode === 'fps';
     this.look = { ...LOOKS[mode] };
     this.world.setFirstPerson(firstPerson);
+    this.glints.setFirstPerson(firstPerson);
     // A marker that shows through walls belongs on a map, not in front of your eyes.
     for (const v of [this.boss, this.custodian, ...this.students, ...this.teachers]) {
       v?.ghost.throughWalls(!firstPerson);
