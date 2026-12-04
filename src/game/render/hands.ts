@@ -12,7 +12,7 @@ import { onOverlay } from './layers';
 import type { MaterialKit } from './materials';
 import { metals } from './models/common';
 import { box, capsule, cyl, ico, part, rbox, sphere, torus, turn } from './models/parts';
-import { soil, type Wear } from './wear';
+import { crease as shadeFolds, soil, type Creasing, type Wear } from './wear';
 
 export interface HandsState {
   /** Stride from the first-person camera: where it is in its cycle, and how hard (0..2). */
@@ -157,6 +157,8 @@ const THUMB = [0.0088, 0.0067, 0.006] as const;
 /** Leather that's been worked in, and painted iron that's been knocked about. */
 const GRIME: Wear = { scale: 46, amount: 0.72, tint: [0.42, 0.37, 0.3], seed: 5 };
 const RUST: Wear = { scale: 85, amount: 0.5, tint: [0.62, 0.45, 0.36], seed: 9 };
+/** How the gloves and tools are shaded in their own folds: a finger's width of reach. */
+const FOLDS: Creasing = { reach: 0.018, depth: 0.9, gain: 7, tint: [0.26, 0.2, 0.15] };
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -200,14 +202,14 @@ export class Hands {
     // A work jacket: darker and duller than the shirt it's worn over.
     const cloth = new THREE.Color(shirt);
     const dull = (by: number) =>
-      cloth.clone().lerp(new THREE.Color(0x6a705e), 0.5).multiplyScalar(by).getHex();
-    const sleeve = kit.get(dull(0.6), { roughness: 0.96, flat: false });
-    const crease = kit.get(dull(0.44), { roughness: 0.96, flat: false });
-    const rib = kit.get(dull(0.33), { roughness: 1, flat: false });
+      cloth.clone().lerp(new THREE.Color(0x74735f), 0.62).multiplyScalar(by).getHex();
+    const sleeve = kit.get(dull(0.74), { roughness: 0.96, flat: false });
+    const crease = kit.get(dull(0.54), { roughness: 0.96, flat: false });
+    const rib = kit.get(dull(0.4), { roughness: 1, flat: false });
     const trim = kit.get(0x5870b8, { roughness: 0.9, flat: false });
     // Split cowhide gone the colour of the work.
-    const leather = kit.get(0xe8c480, { roughness: 0.8, flat: false });
-    const hem = kit.get(0xb8935a, { roughness: 0.85, flat: false });
+    const leather = kit.get(0xcfb37e, { roughness: 0.8, flat: false });
+    const hem = kit.get(0xa5855a, { roughness: 0.85, flat: false });
     const { steelDark, brass, chrome } = metals(kit);
 
     /** A tube along the arm (the first radius is the end toward the hand). */
@@ -273,11 +275,22 @@ export class Hands {
       return g;
     };
 
-    /** Work dirt into something just baked, before it's ever drawn. */
-    const weather = <T extends THREE.Object3D>(baked: T, wear: Wear): T => {
+    /** What the worker holds takes its grain with it (see `MaterialKit.mixed`). */
+    const mixed = kit.mixed(true);
+    /**
+     * Work dirt into something just baked, before it's ever drawn, and shade it in its own
+     * folds: between the fingers, where they curl against the palm.
+     */
+    const weather = <T extends THREE.Object3D>(baked: T, wear: Wear, folds = FOLDS): T => {
       baked.traverse((o) => {
-        const { position, color } = (o as THREE.Mesh).geometry?.attributes ?? {};
-        if (position && color) soil(position.array, color.array as Float32Array, wear);
+        const geometry = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+        const { position, normal, color } = geometry?.attributes ?? {};
+        if (!geometry || !position || !color) return;
+        const colors = color.array as Float32Array;
+        if (normal && geometry.index) {
+          shadeFolds(position.array, normal.array, geometry.index.array, colors, folds);
+        }
+        soil(position.array, colors, wear);
       });
       return baked;
     };
@@ -302,17 +315,17 @@ export class Hands {
         tube(0.0222, 0.0226, 0.0034, trim, -0.1432),
         tube(0.0214, 0.0218, 0.003, trim, -0.1464),
       );
-      pivot.add(bake(forearm, kit));
+      pivot.add(bake(forearm, kit, mixed));
 
       const hand = new THREE.Group();
       hand.position.set(0, 0, -FOREARM);
       pivot.add(hand);
       // Both shapes of the hand are made now; `update` shows whichever it's in.
-      const open = weather(bake(glove(side, OPEN), kit), GRIME);
+      const open = weather(bake(glove(side, OPEN), kit, mixed), GRIME);
       // A fist is turned thumb uppermost, round a handle that stands upright.
       const closed = glove(side, FIST);
       closed.rotation.z = (-side * Math.PI) / 2;
-      const fist = weather(bake(closed, kit), { ...GRIME, seed: 6 });
+      const fist = weather(bake(closed, kit, mixed), { ...GRIME, seed: 6 });
       hand.add(open, fist);
       this.root.add(pivot);
 
@@ -342,7 +355,7 @@ export class Hands {
       const model = new THREE.Group();
       build(model);
       model.scale.setScalar(size);
-      const baked = bake(model, kit);
+      const baked = bake(model, kit, mixed);
       baked.position.set(-side * GRIP.across, 0, -GRIP.ahead);
       baked.rotation.x = lean;
       arm.hand.add(baked);
@@ -354,12 +367,12 @@ export class Hands {
     // housing, with the hook jaw riding through it on a knurled nut. Its jaws open to the left.
     const dip = kit.get(0xa82a20, { roughness: 0.5, metalness: 0.05, flat: false });
     const dipDark = kit.get(0x6e1712, { roughness: 0.6, metalness: 0.05, flat: false });
-    const bar = kit.get(0x4a423c, { roughness: 0.68, metalness: 0.4 });
-    const barEdge = kit.get(0x6c625a, { roughness: 0.52, metalness: 0.5, flat: false });
-    const iron = kit.get(0x58493f, { roughness: 0.52, metalness: 0.5, flat: false });
-    const ironDark = kit.get(0x41362f, { roughness: 0.62, metalness: 0.45 });
-    const paint = kit.get(0x6b4a3a, { roughness: 0.6, metalness: 0.3, flat: false });
-    const bright = kit.get(0x8f8378, { roughness: 0.38, metalness: 0.62, flat: false });
+    const bar = kit.get(0x554e48, { roughness: 0.68, metalness: 0.4 });
+    const barEdge = kit.get(0x7d756d, { roughness: 0.52, metalness: 0.5, flat: false });
+    const iron = kit.get(0x6a5f57, { roughness: 0.52, metalness: 0.5, flat: false });
+    const ironDark = kit.get(0x4a423c, { roughness: 0.62, metalness: 0.45 });
+    const paint = kit.get(0x74594a, { roughness: 0.6, metalness: 0.3, flat: false });
+    const bright = kit.get(0xa39a90, { roughness: 0.38, metalness: 0.62, flat: false });
     const hollow = kit.get(0x1b1918, { roughness: 0.95 });
     /** A row of teeth across a jaw. */
     const teeth = (into: THREE.Group, x: number, y: number, count: number) => {
@@ -440,7 +453,7 @@ export class Hands {
       part(cyl(0.005, 0.005, 0.07, 8), grip, side * 0.012, -HINGE, 0, half);
       part(rbox(0.008, 0.03, 0.008, 0.002), steelDark, side * 0.006, 0.048 - HINGE, 0, half);
       part(rbox(0.007, 0.024, 0.01, 0.002), chrome, side * 0.0035, 0.072 - HINGE, 0, half);
-      const baked = bake(half, kit);
+      const baked = bake(half, kit, mixed);
       baked.position.y = HINGE;
       return baked;
     };
@@ -462,7 +475,7 @@ export class Hands {
     part(cyl(0.009, 0.02, 0.022, 8), burlap, 0, -0.012, 0, bag);
     part(cyl(0.0105, 0.0105, 0.005, 8), twine, 0, -0.006, 0, bag);
     bag.scale.setScalar(1.25);
-    this.sack.add(bake(bag, kit));
+    this.sack.add(bake(bag, kit, mixed));
     this.sack.position.set(GRIP.across, -0.024, -GRIP.ahead);
     this.left.hand.add(this.sack);
 

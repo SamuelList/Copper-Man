@@ -150,18 +150,18 @@ export const DECOR: Record<string, DecorBuilder> = {
   clock: (kit) => {
     const g = new THREE.Group();
     part(
-      torus(0.13, 0.018, 6, 20),
+      torus(0.115, 0.016, 6, 20),
       kit.get(0x263238, { roughness: 0.4, metalness: 0.4 }),
       0,
-      1.48,
+      1.44,
       0.02,
       g,
     );
     part(
-      disc(0.125, 20),
+      disc(0.111, 20),
       kit.get(0xffffff, { map: clockFace(), roughness: 0.5 }),
       0,
-      1.48,
+      1.44,
       0.025,
       g,
     ).castShadow = false;

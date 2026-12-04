@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GRAIN_SLOPE, grainField } from './wear';
 
 /**
  * Map-space lighting shared by every lit material: baked room light (lightMap) and the
@@ -32,6 +33,13 @@ export interface WorldShading {
   uHazeIndoors: { value: THREE.Vector4 };
   /** The air out of doors: the colour of the horizon, and how thick it is. */
   uHazeOutdoors: { value: THREE.Vector4 };
+  /**
+   * Surface grain that plain materials share (see `grainTexture`): what paint, enamel and
+   * leather look like from close to, where a flat colour looks like plastic.
+   */
+  uGrain: { value: THREE.Texture | null };
+  /** How much of that grain is drawn: 0 for none (a quality level that gave it up), up to 1. */
+  uGrainOn: { value: number };
 }
 
 export function createWorldShading(cols: number, rows: number): WorldShading {
@@ -45,6 +53,8 @@ export function createWorldShading(cols: number, rows: number): WorldShading {
     uWallDetail: { value: null },
     uHazeIndoors: { value: new THREE.Vector4(1, 1, 1, 0) },
     uHazeOutdoors: { value: new THREE.Vector4(1, 1, 1, 0) },
+    uGrain: { value: null },
+    uGrainOn: { value: 0 },
   };
 }
 
@@ -79,9 +89,36 @@ export interface SurfaceOptions {
    * the floor, which is all a ceiling ever gets.
    */
   bounce?: number;
+  /** Fine grain over the surface (see `Grain`). */
+  grain?: Grain;
   /** Extra uniforms and GLSL for a bespoke surface (the floor). */
   patch?: SurfacePatch;
 }
+
+/**
+ * Fine grain laid over a surface in space, so it needs no texture coordinates: the shared
+ * grain texture, flat on whichever way the surface mostly faces.
+ */
+export interface Grain {
+  /** Repeats of the grain to a tile. */
+  scale: number;
+  /**
+   * Lay it in the mesh's own space rather than the world's: for something that's carried about
+   * (the worker's hands), whose grain has to go with it.
+   */
+  held?: boolean;
+  /** How far it darkens and lightens the colour, 0..1. */
+  tone: number;
+  /** How far it roughens and polishes the finish. */
+  rough: number;
+  /** How tall its texture stands, in tiles: this is what breaks up a highlight. */
+  relief: number;
+}
+
+/** Everyday scenery: lockers, desks, pipes. A repeat is half a tile. */
+const SCENERY_GRAIN: Grain = { scale: 2, tone: 0.5, rough: 0.5, relief: 0.0022 };
+/** Gloves, sleeves and tools, seen from a hand's length: a repeat is about a palm. */
+const HELD_GRAIN: Grain = { scale: 34, held: true, tone: 0.8, rough: 0.6, relief: 0.00013 };
 
 export interface SurfacePatch {
   /** Distinguishes the compiled program from other patches. */
@@ -112,6 +149,10 @@ varying vec3 vCopperNormal;
   attribute vec4 aSurface;
   varying vec3 vCopperSurface;
 #endif
+#ifdef COPPER_GRAIN_HELD
+  varying vec3 vCopperGrainAt;
+  varying vec3 vCopperGrainUp;
+#endif
 `;
 
 const VERTEX_BODY = /* glsl */ `
@@ -127,6 +168,10 @@ vCopperPos = copperWorld.xyz;
 vCopperNormal = normalize( mat3( modelMatrix ) * copperNormal );
 #ifdef COPPER_MIXED
   vCopperSurface = aSurface.xyz;
+#endif
+#ifdef COPPER_GRAIN_HELD
+  vCopperGrainAt = transformed;
+  vCopperGrainUp = objectNormal;
 #endif
 #ifdef COPPER_JOINED
   // A side pressed against a neighbour can't be seen, but drawn it glints through the joint
@@ -155,11 +200,21 @@ varying vec3 vCopperNormal;
 #ifdef COPPER_MIXED
   varying vec3 vCopperSurface;
 #endif
+#ifdef COPPER_GRAIN
+  uniform sampler2D uGrain;
+  uniform float uGrainOn;
+  #ifdef COPPER_GRAIN_HELD
+    varying vec3 vCopperGrainAt;
+    varying vec3 vCopperGrainUp;
+  #endif
+#endif
 `;
 
 /** Surface detail: runs after `normal_fragment_maps`, before the lighting is accumulated. */
 const SURFACE_BODY = /* glsl */ `
 #include <normal_fragment_maps>
+// How far fine relief has tipped the surface toward the ceiling (see below).
+float copperTilt = 0.0;
 #ifdef COPPER_MIXED
   // Each vertex brings its own finish (the material's own roughness and metalness are 1).
   roughnessFactor *= vCopperSurface.x;
@@ -170,6 +225,48 @@ const SURFACE_BODY = /* glsl */ `
   if ( vCopperSurface.z > 0.5 ) {
     normal = normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) );
     nonPerturbedNormal = normal;
+  }
+#endif
+#ifdef COPPER_GRAIN
+  #ifdef COPPER_GRAIN_HELD
+    vec3 copperGrainAt = vCopperGrainAt * COPPER_GRAIN;
+    vec3 copperGrainUp = abs( vCopperGrainUp );
+  #else
+    vec3 copperGrainAt = vCopperPos * COPPER_GRAIN;
+    vec3 copperGrainUp = abs( vCopperNormal );
+  #endif
+  // (Slopes across the screen are taken out here: inside a branch they aren't defined.)
+  vec3 copperGrainDx = dFdx( copperGrainAt );
+  vec3 copperGrainDy = dFdy( copperGrainAt );
+  vec3 copperFaceDx = - dFdx( vViewPosition );
+  vec3 copperFaceDy = - dFdy( vViewPosition );
+  if ( uGrainOn > 0.0 ) {
+    // Laid flat on whichever way the surface mostly faces.
+    vec2 copperGrainUv = copperGrainAt.xy;
+    vec2 copperGrainUx = copperGrainDx.xy;
+    vec2 copperGrainUy = copperGrainDy.xy;
+    if ( copperGrainUp.y > max( copperGrainUp.x, copperGrainUp.z ) ) {
+      copperGrainUv = copperGrainAt.xz;
+      copperGrainUx = copperGrainDx.xz;
+      copperGrainUy = copperGrainDy.xz;
+    } else if ( copperGrainUp.x > copperGrainUp.z ) {
+      copperGrainUv = copperGrainAt.zy;
+      copperGrainUx = copperGrainDx.zy;
+      copperGrainUy = copperGrainDy.zy;
+    }
+    vec4 copperGrain = textureGrad( uGrain, copperGrainUv, copperGrainUx, copperGrainUy );
+    diffuseColor.rgb *= 1.0 + ( copperGrain.r * 2.0 - 1.0 ) * ( COPPER_GRAIN_TONE * uGrainOn );
+    roughnessFactor = clamp( roughnessFactor + ( copperGrain.g - 0.5 ) * ( COPPER_GRAIN_ROUGH * uGrainOn ), 0.05, 1.0 );
+    // Its fine texture tips the surface. How much the height changes from one pixel to the
+    // next, turned into a lean of the normal (after Mikkelsen, which wants no tangents).
+    vec2 copperGrainSlope = ( copperGrain.ba - 0.5 ) * ( COPPER_GRAIN_RELIEF * uGrainOn );
+    vec2 copperGrainRise = vec2( dot( copperGrainSlope, copperGrainUx ), dot( copperGrainSlope, copperGrainUy ) );
+    vec3 copperGrainR1 = cross( copperFaceDy, normal );
+    vec3 copperGrainR2 = cross( normal, copperFaceDx );
+    float copperGrainDet = dot( copperFaceDx, copperGrainR1 ) * faceDirection;
+    vec3 copperSmooth = normal;
+    normal = normalize( abs( copperGrainDet ) * normal - sign( copperGrainDet ) * ( copperGrainRise.x * copperGrainR1 + copperGrainRise.y * copperGrainR2 ) );
+    copperTilt = ( vec4( normal - copperSmooth, 0.0 ) * viewMatrix ).y;
   }
 #endif
 #ifdef COPPER_BLOCKS
@@ -216,7 +313,7 @@ vec3 copperLight = mix( vec3( 1.0 ), copperBaked.rgb * uLightScale, copperInside
 // less of it reaches the foot of a wall or a locker than its top.
 float copperRoof = uRoofed * copperInside * ( 1.0 - copperBaked.a );
 outgoingLight -= ( reflectedLight.directDiffuse + reflectedLight.directSpecular ) * copperRoof * 0.88;
-outgoingLight += diffuseColor.rgb * copperRoof * ( 0.105 + 0.085 * vCopperNormal.y );
+outgoingLight += diffuseColor.rgb * copperRoof * ( 0.105 + 0.085 * ( vCopperNormal.y + copperTilt ) );
 copperLight *= 1.0 - copperRoof * ( 1.0 - abs( vCopperNormal.y ) ) * 0.2 * ( 1.0 - smoothstep( 0.0, 1.1, vCopperPos.y ) );
 // Room light dims what a surface reflects, never what it gives off: screens, fire and lamps
 // keep glowing in the dark.
@@ -252,19 +349,31 @@ export function shadeWithWorld<T extends THREE.Material>(
   options: SurfaceOptions = {},
 ): T {
   const reach = options.reach ?? 0.25;
+  const grain = options.grain;
   const defines = [
     `#define COPPER_REACH ${glslFloat(reach)}`,
     options.blocks ? '#define COPPER_BLOCKS' : '',
     options.band ? `#define COPPER_BAND ${glslFloat(options.band)}` : '',
     options.bounce ? `#define COPPER_BOUNCE ${glslFloat(options.bounce)}` : '',
     options.mixed ? '#define COPPER_MIXED' : '',
+    ...(grain
+      ? [
+          `#define COPPER_GRAIN ${glslFloat(grain.scale)}`,
+          grain.held ? '#define COPPER_GRAIN_HELD' : '',
+          `#define COPPER_GRAIN_TONE ${glslFloat(grain.tone)}`,
+          `#define COPPER_GRAIN_ROUGH ${glslFloat(grain.rough)}`,
+          // (The texture holds slopes as a share of `GRAIN_SLOPE`, either way from the middle.)
+          `#define COPPER_GRAIN_RELIEF ${glslFloat(grain.relief * 2 * GRAIN_SLOPE)}`,
+        ]
+      : []),
   ].join('\n');
   const patch = options.patch;
   // (The world shading brings its own haze, which knows indoors from out.)
   (material as THREE.Material & { fog?: boolean }).fog = false;
   const vertexDefines =
     (options.joined ? '#define COPPER_JOINED\n' : '') +
-    (options.mixed ? '#define COPPER_MIXED\n' : '');
+    (options.mixed ? '#define COPPER_MIXED\n' : '') +
+    (grain?.held ? '#define COPPER_GRAIN_HELD\n' : '');
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shading, patch?.uniforms);
     shader.vertexShader =
@@ -284,9 +393,25 @@ export function shadeWithWorld<T extends THREE.Material>(
         );
   };
   const flags = `${options.blocks ? 1 : 0}${options.joined ? 1 : 0}${options.mixed ? 1 : 0}`;
-  const key = `copper:${reach}:${flags}:${options.band ?? 0}:${options.bounce ?? 0}:${patch?.key ?? ''}`;
+  const grained = grain
+    ? `${grain.scale}/${grain.held ? 1 : 0}/${grain.tone}/${grain.rough}/${grain.relief}`
+    : '';
+  const key = `copper:${reach}:${flags}:${options.band ?? 0}:${options.bounce ?? 0}:${grained}:${patch?.key ?? ''}`;
   material.customProgramCacheKey = () => key;
   return material;
+}
+
+/** The surface grain as a texture (see `WorldShading.uGrain`); the caller disposes of it. */
+export function grainTexture(anisotropy: number): THREE.DataTexture {
+  const size = 256;
+  const texture = new THREE.DataTexture(grainField(size), size, size, THREE.RGBAFormat);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = anisotropy;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /**
@@ -387,10 +512,12 @@ export class MaterialKit {
   /**
    * A white material that takes its colour and its finish from each vertex (`color` and
    * `aSurface`). The static batcher folds every plain kit material into this one, so a room's
-   * worth of desks, lockers and pipes draws in a single call however they are painted.
+   * worth of desks, lockers and pipes draws in a single call however they are painted. It
+   * carries the surface grain too; `held` is the one for what the worker carries.
    */
-  mixed() {
-    let m = this.cache.get('mixed');
+  mixed(held = false) {
+    const key = held ? 'mixed:held' : 'mixed';
+    let m = this.cache.get(key);
     if (!m) {
       m = shadeWithWorld(
         new THREE.MeshStandardMaterial({
@@ -400,9 +527,9 @@ export class MaterialKit {
           metalness: 1,
         }),
         this.shading,
-        { mixed: true },
+        { mixed: true, grain: held ? HELD_GRAIN : SCENERY_GRAIN },
       );
-      this.cache.set('mixed', m);
+      this.cache.set(key, m);
     }
     return m;
   }

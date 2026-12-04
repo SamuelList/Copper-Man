@@ -14,7 +14,7 @@ import { buildInterior } from './interior';
 import type { IsoCamera } from './isoCamera';
 import { LightBaker } from './lightBaker';
 import type { TileVisibility } from './occlusion';
-import { GLOW, type MaterialKit } from './materials';
+import { GLOW, grainTexture, type MaterialKit } from './materials';
 import {
   buildBush,
   buildCoworker,
@@ -277,6 +277,8 @@ export interface World {
    * turns them off.
    */
   setShadows(size: number): void;
+  /** Fine surface grain on scenery and on what the worker holds, or flat colour without it. */
+  setGrain(on: boolean): void;
   /**
    * Shadows are only worked out for the patch of the world a view shows, from the ground to
    * the top of the walls (the crown of a tree outside simply goes without): pass the top-down
@@ -311,6 +313,9 @@ export function buildWorld(
   kit.shading.uLightScale.value = lights.scale;
   const wallDetail = wallDetailTexture(anisotropy);
   kit.shading.uWallDetail.value = wallDetail;
+  const grain = grainTexture(anisotropy);
+  kit.shading.uGrain.value = grain;
+  kit.shading.uGrainOn.value = 1;
 
   // Tabletop slab + grass verge.
   const margin = 3;
@@ -580,6 +585,9 @@ export function buildWorld(
           !seen || seen.anyIn(c.col0, c.row0, c.col1, c.row1) || (onVerge && outside);
       }
     },
+    setGrain(on) {
+      kit.shading.uGrainOn.value = on ? 1 : 0;
+    },
     setShadows(size) {
       sun.castShadow = size > 0;
       if (size > 0) {
@@ -605,6 +613,7 @@ export function buildWorld(
       lights.dispose();
       floorSurface.dispose();
       wallDetail.dispose();
+      grain.dispose();
       outdoors.dispose();
     },
   };

@@ -6,7 +6,8 @@ import { batchStatic } from './batching';
 import { onOverlay } from './layers';
 import { fittingGlow, fittingRect, type Lamp } from './lighting';
 import { shadeWithWorld, type MaterialKit } from './materials';
-import { box, canvasTexture, cyl, part } from './models/parts';
+import { metals } from './models/common';
+import { box, canvasTexture, cyl, part, rbox, turn } from './models/parts';
 import { PALETTE } from './palette';
 
 /**
@@ -103,7 +104,7 @@ function buildCeiling(level: LevelDef, kit: MaterialKit, height: number, anisotr
   const material = shadeWithWorld(
     new THREE.MeshStandardMaterial({ color: 0xffffff, map, roughness: 0.95 }),
     kit.shading,
-    { bounce: 0.29 },
+    { bounce: 0.2 },
   );
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'ceiling';
@@ -192,8 +193,51 @@ function buildFittings(
 }
 
 /**
+ * A classroom door standing open, folded back flat against the side of its doorway (the walls
+ * are thick enough to take it, so it's in nobody's way): oak, with a wired-glass light, a kick
+ * plate and a lever. Built against the side of the opening toward -x, its face toward +x and
+ * its hinges at +z.
+ */
+function buildDoorLeaf(kit: MaterialKit): THREE.Group {
+  const leaf = new THREE.Group();
+  const oak = kit.get(0x8a5b3e, { roughness: 0.5 });
+  const oakDark = kit.get(0x5f3d2a, { roughness: 0.55 });
+  const glass = kit.get(0x9fb0a8, { roughness: 0.16, metalness: 0.15 });
+  const wire = kit.get(0x3a4340, { roughness: 0.6 });
+  const { steel, steelDark, chrome } = metals(kit);
+  const thick = 0.036;
+  /** The middle of the slab, and its face. */
+  const mid = -0.5 + thick / 2 + 0.003;
+  const face = mid + thick / 2;
+  part(rbox(thick, 1.3, 0.88, 0.006), oak, mid, 0.655, 0, leaf);
+  // The light: a bead round it, the glass, and the wire cast into the glass.
+  part(box(0.006, 0.58, 0.52), oakDark, face + 0.001, 0.94, 0, leaf);
+  part(box(0.004, 0.52, 0.46), glass, face + 0.004, 0.94, 0, leaf);
+  for (const z of [-0.115, 0, 0.115])
+    part(box(0.002, 0.52, 0.005), wire, face + 0.0065, 0.94, z, leaf);
+  for (const y of [-0.13, 0, 0.13])
+    part(box(0.002, 0.005, 0.46), wire, face + 0.0065, 0.94 + y, 0, leaf);
+  // A sunk panel below it, and steel where feet and trolleys meet the door.
+  part(box(0.004, 0.3, 0.52), oakDark, face, 0.44, 0, leaf);
+  part(box(0.006, 0.24, 0.46), oak, face, 0.44, 0, leaf);
+  part(box(0.004, 0.15, 0.8), steel, face + 0.001, 0.095, 0, leaf);
+  // The lever, on the edge away from the hinges.
+  part(box(0.004, 0.17, 0.05), steelDark, face + 0.001, 0.66, -0.37, leaf);
+  turn(
+    part(cyl(0.017, 0.017, 0.016, 10), chrome, face + 0.01, 0.67, -0.37, leaf),
+    0,
+    0,
+    Math.PI / 2,
+  );
+  part(rbox(0.014, 0.014, 0.1, 0.005), chrome, face + 0.022, 0.67, -0.33, leaf);
+  for (const y of [0.2, 0.66, 1.14])
+    part(box(0.014, 0.075, 0.016), steelDark, face, y, 0.446, leaf);
+  return leaf;
+}
+
+/**
  * Open doorways, finished: wall above the opening (seen from above they're simply gaps, which
- * reads better there) and a casing around it on both faces.
+ * reads better there), a casing around it on both faces, and its door standing open.
  */
 function buildDoorHeads(level: LevelDef, kit: MaterialKit, height: number): THREE.Object3D {
   const wall = kit.wall(PALETTE.wallSide, 0.78);
@@ -208,14 +252,24 @@ function buildDoorHeads(level: LevelDef, kit: MaterialKit, height: number): THRE
     const northSouth = open(col, row - 1) && open(col, row + 1);
     const frame = new THREE.Group();
     part(box(1, height - DOOR_HEAD, 1), wall, 0, (height + DOOR_HEAD) / 2, 0, frame);
+    /** Is there wall to that side of the opening (-1 or 1 along the frame's own x)? */
+    const jamb = (side: number) => !(northSouth ? open(col + side, row) : open(col, row - side));
     for (const face of [-1, 1]) {
       part(box(1, 0.07, 0.03), casing, 0, DOOR_HEAD - 0.035, face * 0.5, frame);
       for (const side of [-1, 1]) {
         // A post only where the opening meets wall (double doors share one opening).
-        const beside = northSouth ? open(col + side, row) : open(col, row - side);
-        if (!beside)
+        if (jamb(side))
           part(box(0.06, DOOR_HEAD, 0.03), casing, side * 0.47, DOOR_HEAD / 2, face * 0.5, frame);
       }
+    }
+    // The door is folded back against a jamb: whichever there is, and of two, now one and now
+    // the other. Half a turn puts it on the far side, hinged at the other face.
+    const sides = [-1, 1].filter(jamb);
+    const hung = sides[(col * 7 + row * 13) % sides.length];
+    if (hung !== undefined) {
+      const leaf = buildDoorLeaf(kit);
+      if (hung > 0) leaf.rotation.y = Math.PI;
+      frame.add(leaf);
     }
     frame.position.set(col + 0.5, 0, row + 0.5);
     if (!northSouth) frame.rotation.y = Math.PI / 2;

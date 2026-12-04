@@ -770,6 +770,7 @@ export class GameEngine {
     this.renderer.setPixelRatio(q.ratio);
     this.scene.environment = q.reflections ? this.envMap : null;
     this.world.setShadows(q.shadows);
+    this.world.setGrain(q.grain);
     if (q.effects !== 0) this.post?.setLevel(q.effects);
     this.resize();
   }

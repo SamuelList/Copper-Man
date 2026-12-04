@@ -17,6 +17,8 @@ export interface QualityLevel {
   effects: 0 | 1 | 2;
   /** The floor reflects the room (the scene is drawn a second time, mirrored). */
   mirror: boolean;
+  /** Fine grain on paint, enamel and leather (a texture read for every pixel of scenery). */
+  grain: boolean;
 }
 
 /**
@@ -24,15 +26,15 @@ export interface QualityLevel {
  * the graphics card's fill rate on a large screen: pixels go first, effects last.
  */
 export const QUALITY: readonly QualityLevel[] = [
-  { ratio: 2, reflections: true, shadows: 2048, effects: 2, mirror: true },
-  { ratio: 1.75, reflections: true, shadows: 2048, effects: 2, mirror: true },
-  { ratio: 1.5, reflections: true, shadows: 2048, effects: 2, mirror: true },
-  { ratio: 1.25, reflections: true, shadows: 1024, effects: 2, mirror: true },
-  { ratio: 1, reflections: true, shadows: 1024, effects: 2, mirror: true },
-  { ratio: 1, reflections: true, shadows: 1024, effects: 1, mirror: false },
-  { ratio: 1, reflections: false, shadows: 1024, effects: 1, mirror: false },
-  { ratio: 1, reflections: false, shadows: 0, effects: 0, mirror: false },
-  { ratio: 0.75, reflections: false, shadows: 0, effects: 0, mirror: false },
+  { ratio: 2, reflections: true, shadows: 2048, effects: 2, mirror: true, grain: true },
+  { ratio: 1.75, reflections: true, shadows: 2048, effects: 2, mirror: true, grain: true },
+  { ratio: 1.5, reflections: true, shadows: 2048, effects: 2, mirror: true, grain: true },
+  { ratio: 1.25, reflections: true, shadows: 1024, effects: 2, mirror: true, grain: true },
+  { ratio: 1, reflections: true, shadows: 1024, effects: 2, mirror: true, grain: true },
+  { ratio: 1, reflections: true, shadows: 1024, effects: 1, mirror: false, grain: true },
+  { ratio: 1, reflections: false, shadows: 1024, effects: 1, mirror: false, grain: true },
+  { ratio: 1, reflections: false, shadows: 0, effects: 0, mirror: false, grain: false },
+  { ratio: 0.75, reflections: false, shadows: 0, effects: 0, mirror: false, grain: false },
 ];
 
 /**
@@ -43,14 +45,14 @@ export const QUALITY: readonly QualityLevel[] = [
  * Shadows are half as sharp throughout: on a screen that small it doesn't show.
  */
 export const PHONE_QUALITY: readonly QualityLevel[] = [
-  { ratio: 2, reflections: true, shadows: 1024, effects: 2, mirror: true },
-  { ratio: 2, reflections: true, shadows: 1024, effects: 2, mirror: false },
-  { ratio: 1.5, reflections: true, shadows: 1024, effects: 2, mirror: false },
-  { ratio: 1.5, reflections: true, shadows: 1024, effects: 1, mirror: false },
-  { ratio: 1.25, reflections: true, shadows: 1024, effects: 1, mirror: false },
-  { ratio: 1, reflections: false, shadows: 1024, effects: 1, mirror: false },
-  { ratio: 1, reflections: false, shadows: 0, effects: 0, mirror: false },
-  { ratio: 0.75, reflections: false, shadows: 0, effects: 0, mirror: false },
+  { ratio: 2, reflections: true, shadows: 1024, effects: 2, mirror: true, grain: true },
+  { ratio: 2, reflections: true, shadows: 1024, effects: 2, mirror: false, grain: true },
+  { ratio: 1.5, reflections: true, shadows: 1024, effects: 2, mirror: false, grain: true },
+  { ratio: 1.5, reflections: true, shadows: 1024, effects: 1, mirror: false, grain: true },
+  { ratio: 1.25, reflections: true, shadows: 1024, effects: 1, mirror: false, grain: true },
+  { ratio: 1, reflections: false, shadows: 1024, effects: 1, mirror: false, grain: true },
+  { ratio: 1, reflections: false, shadows: 0, effects: 0, mirror: false, grain: false },
+  { ratio: 0.75, reflections: false, shadows: 0, effects: 0, mirror: false, grain: false },
 ];
 
 /**
@@ -82,7 +84,8 @@ const sameLevel = (a: QualityLevel, b: QualityLevel) =>
   a.reflections === b.reflections &&
   a.shadows === b.shadows &&
   a.effects === b.effects &&
-  a.mirror === b.mirror;
+  a.mirror === b.mirror &&
+  a.grain === b.grain;
 
 /** Frames a second over a run of frame times, leaving out its few slowest. */
 function steadyRate(frames: number[]): number {

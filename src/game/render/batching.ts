@@ -25,6 +25,7 @@ export function batchStatic(
   roots: readonly THREE.Object3D[],
   kit: MaterialKit,
   cells: Cells = 8,
+  mixed: THREE.Material = kit.mixed(),
 ): THREE.Group {
   const out = new THREE.Group();
   out.name = 'static-batch';
@@ -47,7 +48,7 @@ export function batchStatic(
       if (!mesh.isMesh || Array.isArray(mesh.material)) return;
       const source = mesh.material;
       const plain = plainColor(source);
-      const material = plain ? kit.mixed() : source;
+      const material = plain ? mixed : source;
       const key = `${chunk}|${material.uuid}|${mesh.castShadow}`;
       let bucket = buckets.get(key);
       if (!bucket) {
@@ -83,10 +84,11 @@ export function batchStatic(
 
 /**
  * Merge a freshly built, unplaced object's meshes per material. It still moves as one group
- * (decor that sinks with its wall) but draws in a couple of calls.
+ * (decor that sinks with its wall) but draws in a couple of calls. `mixed` is the material its
+ * plain colours are folded into, if not the kit's usual one.
  */
-export const bake = (root: THREE.Object3D, kit: MaterialKit): THREE.Group =>
-  batchStatic([root], kit, Infinity);
+export const bake = (root: THREE.Object3D, kit: MaterialKit, mixed?: THREE.Material): THREE.Group =>
+  batchStatic([root], kit, Infinity, mixed);
 
 /** Once a buffer is on the graphics card nothing here reads it again: let the copy go. */
 function release(this: THREE.BufferAttribute) {

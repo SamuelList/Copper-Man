@@ -217,11 +217,16 @@ describe('QualityGovernor', () => {
         expect(b.effects).toBeLessThanOrEqual(a.effects);
         expect(Number(b.mirror)).toBeLessThanOrEqual(Number(a.mirror));
         expect(Number(b.reflections)).toBeLessThanOrEqual(Number(a.reflections));
+        expect(Number(b.grain)).toBeLessThanOrEqual(Number(a.grain));
         expect(b).not.toEqual(a);
       }
       // The mirrored floor needs the post chain's targets.
       expect(ladder.every((l) => !l.mirror || l.effects > 0)).toBe(true);
       expect(ladder[ladder.length - 1]!.effects).toBe(0);
+      // Surface grain is a texture read per pixel: kept as long as anything is, gone at the
+      // bottom, where every pixel counts.
+      expect(ladder[0]!.grain).toBe(true);
+      expect(ladder[ladder.length - 1]!.grain).toBe(false);
     }
   });
 
