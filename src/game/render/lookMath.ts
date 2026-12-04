@@ -15,6 +15,12 @@ export interface Look {
 /** How far up or down you can look. */
 export const MAX_PITCH = (80 * Math.PI) / 180;
 
+/**
+ * Where your eyes rest when nothing has them: a little below level, the way people walk, so the
+ * floor ahead and the trail on it take up more of the view than the ceiling does.
+ */
+export const REST_PITCH = (-8.5 * Math.PI) / 180;
+
 /** Height of the worker's eyes, tiles. */
 export const EYE_HEIGHT = 0.92;
 

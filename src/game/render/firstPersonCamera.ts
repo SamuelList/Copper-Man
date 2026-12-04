@@ -7,6 +7,7 @@ import {
   EYE_HEIGHT,
   headBob,
   lookBasis,
+  REST_PITCH,
   verticalFov,
   type Look,
 } from './lookMath';
@@ -30,7 +31,7 @@ export interface Stride {
  */
 export class FirstPersonCamera {
   readonly camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.03, 190);
-  private look: Look = { yaw: 0, pitch: 0 };
+  private look: Look = { yaw: 0, pitch: REST_PITCH };
   private aspect = 16 / 9;
   private phase = 0;
   private stride = 0;
@@ -71,9 +72,9 @@ export class FirstPersonCamera {
     return lookBasis(this.look.yaw);
   }
 
-  /** Start out looking level along `heading`. */
+  /** Start out looking along `heading`, eyes at rest. */
   face(heading: number) {
-    this.look = { yaw: heading, pitch: 0 };
+    this.look = { yaw: heading, pitch: REST_PITCH };
     this.last = null;
   }
 

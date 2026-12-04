@@ -113,6 +113,11 @@ export interface Grain {
   rough: number;
   /** How tall its texture stands, in tiles: this is what breaks up a highlight. */
   relief: number;
+  /**
+   * For something held: how bright a glint it catches off the lamp overhead, which baked light
+   * has no way to show. Bare metal takes it; anything rough barely does.
+   */
+  glint?: number;
 }
 
 /** Everyday scenery: lockers, desks, pipes. A repeat is half a tile. */
@@ -120,7 +125,14 @@ const SCENERY_GRAIN: Grain = { scale: 2, tone: 0.5, rough: 0.5, relief: 0.0022 }
 /** Painted block walls: stains a stride across, and no relief (the blocks have their own). */
 const WALL_GRAIN: Grain = { scale: 0.45, tone: 0.36, rough: 0.3, relief: 0 };
 /** Gloves, sleeves and tools, seen from a hand's length: a repeat is about a palm. */
-const HELD_GRAIN: Grain = { scale: 34, held: true, tone: 0.8, rough: 0.6, relief: 0.00013 };
+const HELD_GRAIN: Grain = {
+  scale: 34,
+  held: true,
+  tone: 0.8,
+  rough: 0.6,
+  relief: 0.00013,
+  glint: 2.6,
+};
 
 export interface SurfacePatch {
   /** Distinguishes the compiled program from other patches. */
@@ -317,6 +329,12 @@ float copperRoof = uRoofed * copperInside * ( 1.0 - copperBaked.a );
 outgoingLight -= ( reflectedLight.directDiffuse + reflectedLight.directSpecular ) * copperRoof * 0.88;
 outgoingLight += diffuseColor.rgb * copperRoof * ( 0.105 + 0.085 * ( vCopperNormal.y + copperTilt ) );
 copperLight *= 1.0 - copperRoof * ( 1.0 - abs( vCopperNormal.y ) ) * 0.2 * ( 1.0 - smoothstep( 0.0, 1.1, vCopperPos.y ) );
+#ifdef COPPER_GRAIN_HELD
+  // What's in the hand also catches the lamps themselves, which baked light can't show: a
+  // glint from the fitting overhead and just behind, bright on bare steel, nothing on leather.
+  vec3 copperLamp = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz + vec3( 0.2, 0.0, 0.9 ) );
+  outgoingLight += BRDF_GGX( copperLamp, geometryViewDir, normal, material ) * ( saturate( dot( normal, copperLamp ) ) * copperRoof * COPPER_GLINT );
+#endif
 // Room light dims what a surface reflects, never what it gives off: screens, fire and lamps
 // keep glowing in the dark.
 outgoingLight = ( outgoingLight - totalEmissiveRadiance ) * copperLight + totalEmissiveRadiance;
@@ -361,7 +379,9 @@ export function shadeWithWorld<T extends THREE.Material>(
     ...(grain
       ? [
           `#define COPPER_GRAIN ${glslFloat(grain.scale)}`,
-          grain.held ? '#define COPPER_GRAIN_HELD' : '',
+          grain.held
+            ? `#define COPPER_GRAIN_HELD\n#define COPPER_GLINT ${glslFloat(grain.glint ?? 0)}`
+            : '',
           `#define COPPER_GRAIN_TONE ${glslFloat(grain.tone)}`,
           `#define COPPER_GRAIN_ROUGH ${glslFloat(grain.rough)}`,
           // (The texture holds slopes as a share of `GRAIN_SLOPE`, either way from the middle.)
@@ -396,7 +416,7 @@ export function shadeWithWorld<T extends THREE.Material>(
   };
   const flags = `${options.blocks ? 1 : 0}${options.joined ? 1 : 0}${options.mixed ? 1 : 0}`;
   const grained = grain
-    ? `${grain.scale}/${grain.held ? 1 : 0}/${grain.tone}/${grain.rough}/${grain.relief}`
+    ? `${grain.scale}/${grain.held ? 1 : 0}/${grain.tone}/${grain.rough}/${grain.relief}/${grain.glint ?? 0}`
     : '';
   const key = `copper:${reach}:${flags}:${options.band ?? 0}:${options.bounce ?? 0}:${grained}:${patch?.key ?? ''}`;
   material.customProgramCacheKey = () => key;

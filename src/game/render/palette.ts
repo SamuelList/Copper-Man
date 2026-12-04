@@ -9,7 +9,7 @@ export const PALETTE = {
   grass: 0x4d6b3c,
   wallSide: 0xe3d9c5,
   wallTop: 0x4a4540,
-  wallDado: 0x45877f,
+  wallDado: 0x88ada6,
   door: 0x8d6e63,
   brass: 0xd4af37,
   skin: 0xf1c27d,

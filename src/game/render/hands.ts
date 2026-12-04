@@ -159,6 +159,8 @@ const GRIME: Wear = { scale: 46, amount: 0.72, tint: [0.42, 0.37, 0.3], seed: 5 
 const RUST: Wear = { scale: 85, amount: 0.5, tint: [0.62, 0.45, 0.36], seed: 9 };
 /** How the gloves and tools are shaded in their own folds: a finger's width of reach. */
 const FOLDS: Creasing = { reach: 0.018, depth: 0.9, gain: 7, tint: [0.26, 0.2, 0.15] };
+/** A tool only gathers dirt in its own nooks: round a nut, in the throat of a jaw. */
+const NOOKS: Creasing = { reach: 0.006, depth: 0.7, gain: 5, tint: [0.3, 0.26, 0.23] };
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -367,12 +369,12 @@ export class Hands {
     // housing, with the hook jaw riding through it on a knurled nut. Its jaws open to the left.
     const dip = kit.get(0xa82a20, { roughness: 0.5, metalness: 0.05, flat: false });
     const dipDark = kit.get(0x6e1712, { roughness: 0.6, metalness: 0.05, flat: false });
-    const bar = kit.get(0x554e48, { roughness: 0.68, metalness: 0.4 });
-    const barEdge = kit.get(0x7d756d, { roughness: 0.52, metalness: 0.5, flat: false });
-    const iron = kit.get(0x6a5f57, { roughness: 0.52, metalness: 0.5, flat: false });
-    const ironDark = kit.get(0x4a423c, { roughness: 0.62, metalness: 0.45 });
-    const paint = kit.get(0x74594a, { roughness: 0.6, metalness: 0.3, flat: false });
-    const bright = kit.get(0xa39a90, { roughness: 0.38, metalness: 0.62, flat: false });
+    const bar = kit.get(0x62605c, { roughness: 0.6, metalness: 0.4 });
+    const barEdge = kit.get(0xa29f99, { roughness: 0.42, metalness: 0.5, flat: false });
+    const iron = kit.get(0x7d7a75, { roughness: 0.46, metalness: 0.45, flat: false });
+    const ironDark = kit.get(0x55524e, { roughness: 0.6, metalness: 0.35 });
+    const paint = kit.get(0x8a5546, { roughness: 0.55, metalness: 0.15, flat: false });
+    const bright = kit.get(0xc9c5bd, { roughness: 0.32, metalness: 0.55, flat: false });
     const hollow = kit.get(0x1b1918, { roughness: 0.95 });
     /** A row of teeth across a jaw. */
     const teeth = (into: THREE.Group, x: number, y: number, count: number) => {
@@ -425,6 +427,7 @@ export class Hands {
         WRENCH_LEAN,
       ),
       RUST,
+      NOOKS,
     );
 
     // A key, held out in front between thumb and knuckle.

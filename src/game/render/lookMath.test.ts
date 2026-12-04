@@ -8,6 +8,7 @@ import {
   lookBasis,
   lookToward,
   MAX_PITCH,
+  REST_PITCH,
   verticalFov,
 } from './lookMath';
 
@@ -45,6 +46,17 @@ describe('first-person look math', () => {
     // Turn to face it and it's dead ahead again.
     expect(bearingTo(eye, Math.PI / 2, { x: 100, y: 200 })).toBeCloseTo(0);
     expect(bearingTo(eye, Math.PI * 0.9, { x: 0, y: 100 })).toBeCloseTo(Math.PI * 0.1);
+  });
+
+  it('rests looking a little down: the floor a few steps ahead, not your feet', () => {
+    expect(REST_PITCH).toBeLessThan(0);
+    // Dead centre of the view meets the floor between four and ten tiles off.
+    const meets = EYE_HEIGHT / Math.tan(-REST_PITCH);
+    expect(meets).toBeGreaterThan(4);
+    expect(meets).toBeLessThan(10);
+    // And from there you can still tip the view a long way either way.
+    expect(applyLook({ yaw: 0, pitch: REST_PITCH }, 0, -1).pitch).toBeCloseTo(REST_PITCH - 1);
+    expect(applyLook({ yaw: 0, pitch: REST_PITCH }, 0, 1).pitch).toBeCloseTo(REST_PITCH + 1);
   });
 
   it('faces what you start working on', () => {
