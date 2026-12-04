@@ -37,6 +37,7 @@ npm run dev        # http://localhost:5173
 | Q             | Character ability                                  |
 | 1 / 2 / 3     | Use a gadget                                       |
 | V             | Switch between top-down and first person           |
+| M             | The map of what you've explored                    |
 | Esc           | Pause / clock out early (and pick the camera here) |
 
 **In first person** WASD walks where you look. Click the game to capture the mouse and look around with it (Esc lets it go); the left and right arrows turn too, so a keyboard alone is enough. You face, throw and reach wherever you look: with two fixtures in reach, the one you're looking at is the one you scrap. An arc around the crosshair shows who is noticing you and from which side (the bottom of the ring is behind you).
@@ -52,6 +53,15 @@ Landscape is roomiest, but portrait works too (the bar takes two rows). `?touch`
 
 The game is built to be left and come back to on a phone. It pauses when you switch apps or lock the screen, keeps the screen awake while you play (lying low takes a while), and if the phone takes the graphics away while it's in the background, the same shift carries on, paused, when you return.
 
+### Help along the way
+
+- **The guide** says what to do next in a chip under the clock (scrap this, sell at the van, the whistle is close) and counts the steps there. It lays a trail on the floor to follow: chevrons, and in first person an arrow round the last corner. Scrap worth stripping glints. It can be turned off in the pause menu.
+- **The map** (`M`, or the Map button) is a floor plan of everything you've seen so far, with you, the van and the way to your goal on it.
+- **Aim assist** (first person) turns you to face what you start working on.
+- **Pace.** Easygoing makes everyone slower to notice you and the shift longer, from your next shift.
+- **On a phone**, a quick tap on Sprint or the hand button keeps it down by itself, which frees that thumb to look around. The pause menu can give the buttons to your left thumb instead.
+- Clocking out early or starting over asks first when there's something to lose, and the end-of-day summary picks out the one thing most worth doing differently tomorrow.
+
 ### Playing from a link
 
 `npm run build:artifact` writes `dist-artifact/project-copper.html`: the whole game in one file with nothing to fetch, made to be published as a [Claude artifact](https://claude.ai) and opened on a phone. It's a page fragment (the host supplies the `<html>` around it) that fills the frame it's given, and it leaves the top and bottom safe-area insets to the host, which already pads for them. Progress is saved in that page's own storage where there is any, and the game plays without it where there isn't.
@@ -61,11 +71,11 @@ The game is built to be left and come back to on a phone. It pauses when you swi
 The picture is rendered in high dynamic range and finished in screen space:
 
 - **Baked light.** Every ceiling lamp, boiler fire, desk lamp and lit doorway is a pool of coloured light that stops at walls, baked on the GPU into one light map over the floor plan. Unlock a door and the hallway's light spills into the dark room behind it. A room's _level_ of light still comes from the game rules (it's what the HUD's light gem shows); the bake only decides where in the room it falls.
-- **Materials.** Each kind of room has its own floor (waxed linoleum, planks, ceramic tile with grout, carpet, concrete, asphalt) with its own relief and gloss, sharp from a hand's width away. Glossy floors reflect the room, lamps and people included. Walls are painted block.
+- **Materials.** Each kind of room has its own floor (waxed linoleum, planks, ceramic tile with grout, carpet, concrete, asphalt) with its own relief and gloss, sharp from a hand's width away. Glossy floors reflect the room, lamps and people included, and a waxed hallway shows its ceiling lights as streaks. Walls are painted block in courses, with a teal band below and a dark base. Paint, enamel and leather share a fine grain (mottling, scuffs, a tooth that breaks up a highlight), so nothing close to you is a flat colour.
 - **Post-processing.** Ambient occlusion, bloom on anything that glows, filmic tone mapping, a colour grade and vignette, film grain and anti-aliasing. Exposure adapts like eyes do: step into a dark room and it opens up over a second or two. Top-down adds a tilt-shift blur toward the top and bottom of the screen for the miniature look; a chase pulses the edge of the screen red.
-- **First person** puts the roof on: ceilings with glowing fittings, a sky with drifting clouds, trees out to a hazy horizon, your own hands and wrench, your shadow, and your reflection in the floor.
+- **First person** puts the roof on: suspended ceilings with fluorescent panels that light the room, doors standing open in their doorways, a haze that a long hallway dissolves into, a sky with drifting clouds, trees out to a hazy horizon, your shadow, and your reflection in the floor. Your own hands are in it: worn leather work gloves on jacket sleeves, creased where the fingers fold, a pipe wrench held upright in the right.
 
-It all scales with the device. If the frame rate drops, a computer sheds resolution first, then mirrored floors and the heavier post-processing, then reflections, and finally shadows and post-processing altogether. A phone gives up the mirrored floor first and keeps its sharpness longer: what it runs short of is draw calls, not pixels. The frame rate is judged against what the screen is really being refreshed at, so a phone that Low Power Mode holds to 30 frames a second keeps everything.
+It all scales with the device. If the frame rate drops, a computer sheds resolution first, then mirrored floors and the heavier post-processing, then reflections, and finally shadows, surface grain and post-processing altogether. A phone gives up the mirrored floor first and keeps its sharpness longer: what it runs short of is draw calls, not pixels. The frame rate is judged against what the screen is really being refreshed at, so a phone that Low Power Mode holds to 30 frames a second keeps everything.
 
 ## How it plays
 

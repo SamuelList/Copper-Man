@@ -117,6 +117,8 @@ export interface Grain {
 
 /** Everyday scenery: lockers, desks, pipes. A repeat is half a tile. */
 const SCENERY_GRAIN: Grain = { scale: 2, tone: 0.5, rough: 0.5, relief: 0.0022 };
+/** Painted block walls: stains a stride across, and no relief (the blocks have their own). */
+const WALL_GRAIN: Grain = { scale: 0.45, tone: 0.36, rough: 0.3, relief: 0 };
 /** Gloves, sleeves and tools, seen from a hand's length: a repeat is about a palm. */
 const HELD_GRAIN: Grain = { scale: 34, held: true, tone: 0.8, rough: 0.6, relief: 0.00013 };
 
@@ -502,7 +504,7 @@ export class MaterialKit {
       m = shadeWithWorld(
         new THREE.MeshStandardMaterial({ color, roughness, flatShading: true }),
         this.shading,
-        { reach: 0.55, blocks: true, joined, band },
+        { reach: 0.55, blocks: true, joined, band, grain: WALL_GRAIN },
       );
       this.cache.set(key, m);
     }
