@@ -64,6 +64,33 @@ export const lathe = (key: string, points: readonly [number, number][], seg = 16
       ),
   );
 
+/**
+ * Louvre slats pressed out of a panel that faces +Z: `count` of them, `pitch` apart down the
+ * panel, each leaning out by `out` at its lower edge and open underneath. `cover` is how much
+ * of its pitch a slat hides; the rest is the slot under it (put something dark behind). Centred
+ * on the set, standing on z = 0.
+ */
+export const slats = (w: number, count: number, pitch: number, out: number, cover = 0.66) =>
+  geo(`slats:${w}:${count}:${pitch}:${out}:${cover}`, () => {
+    const positions: number[] = [];
+    const quad = (...corners: [number, number, number][]) => {
+      for (const i of [0, 1, 2, 0, 2, 3]) positions.push(...corners[i]!);
+    };
+    const l = -w / 2;
+    const r = w / 2;
+    for (let i = 0; i < count; i++) {
+      const y1 = (count * pitch) / 2 - i * pitch;
+      const y0 = y1 - pitch * cover;
+      // The leaning face, then its underside back to the panel.
+      quad([l, y0, out], [r, y0, out], [r, y1, 0], [l, y1, 0]);
+      quad([l, y0, 0], [r, y0, 0], [r, y0, out], [l, y0, out]);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.computeVertexNormals();
+    return g;
+  });
+
 /** Pick from a list with a stable 0..1 variant (and a salt for several picks per object). */
 export const pick = <T>(list: readonly T[], v: number, salt = 0): T =>
   list[Math.floor(((((v * 9301 + salt * 0.618) % 1) + 1) % 1) * list.length) % list.length]!;

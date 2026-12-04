@@ -2,38 +2,62 @@ import * as THREE from 'three';
 import type { MaterialKit } from '../materials';
 import { PALETTE } from '../palette';
 import { gauge, metals, type ModelBuilder } from './common';
-import { box, cyl, ico, part, pick, rbox, sphere, torus } from './parts';
+import { box, cyl, ico, part, pick, plane, rbox, slats, sphere, torus } from './parts';
 
 /**
  * Furniture. Same conventions as fixtures: built to the content `footprint`, back on local -Z
  * for wall-mounted pieces. Tall props reach about wall height; low props stay under 0.8.
  */
 
+/** School-locker blue, before the knocks. */
+const LOCKER_BLUE = 0x3d6194;
+
 /** Material the boiler fire uses; the world flickers its glow. */
 export const fireMaterial = (kit: MaterialKit) =>
   kit.get(0xff7a33, { emissive: PALETTE.boilerGlow, roughness: 1 });
 
 export const PROP_MODELS: Record<string, ModelBuilder> = {
-  // 0.96 x 0.5 on the wall: a pair of school lockers.
+  // 0.96 x 0.5 on the wall: a bank of four narrow school lockers, their doors hinged in pairs.
   lockers: (kit, v) => {
     const g = new THREE.Group();
-    const color = pick([0x4f6f8f, 0x4f6f8f, 0x5b7fa3, 0x6a5f8f] as const, v);
-    const body = kit.get(color, { roughness: 0.45, metalness: 0.45 });
-    const door = kit.get(new THREE.Color(color).multiplyScalar(1.12).getHex(), {
-      roughness: 0.4,
-      metalness: 0.45,
-    });
-    const dark = kit.get(0x26313d, { roughness: 0.6 });
-    const { chrome, brass } = metals(kit);
-    part(rbox(0.96, 1.42, 0.46, 0.02), body, 0, 0.79, -0.27, g);
-    part(rbox(0.98, 0.05, 0.5, 0.015), dark, 0, 1.52, -0.25, g);
+    const paint = (by: number, roughness: number) =>
+      kit.get(new THREE.Color(LOCKER_BLUE).multiplyScalar(by).getHex(), {
+        roughness,
+        metalness: 0.25,
+      });
+    const body = paint(0.6, 0.55);
+    const dark = kit.get(0x10161c, { roughness: 0.8 });
+    const plate = kit.get(0x9aa1a8, { roughness: 0.45, metalness: 0.5 });
+    const { chrome, brass, steelDark } = metals(kit);
+    part(rbox(0.96, 1.42, 0.46, 0.012), body, 0, 0.79, -0.27, g);
+    part(rbox(0.96, 0.045, 0.49, 0.012), body, 0, 1.52, -0.255, g);
     part(box(0.94, 0.08, 0.44), dark, 0, 0.04, -0.27, g);
-    for (const x of [-0.235, 0.235]) {
-      part(rbox(0.44, 1.32, 0.025, 0.01), door, x, 0.8, -0.03, g);
-      for (let i = 0; i < 4; i++)
-        part(box(0.26, 0.014, 0.01), dark, x, 1.28 + i * 0.045, -0.014, g);
-      part(rbox(0.035, 0.14, 0.03, 0.01), chrome, x + (x < 0 ? 0.16 : -0.16), 0.82, -0.008, g);
-      part(rbox(0.09, 0.04, 0.01, 0.005), brass, x, 1.18, -0.014, g);
+    /** The face of a door. Everything on it stands a little proud of this. */
+    const face = -0.021;
+    for (let i = 0; i < 4; i++) {
+      const x = (i - 1.5) * 0.232;
+      // Doors get repainted one at a time: no two are quite the same blue.
+      const door = paint(pick([1, 0.93, 1.07, 0.97, 0.88] as const, v, i), 0.4);
+      part(rbox(0.222, 1.31, 0.02, 0.006), door, x, 0.8, face - 0.01, g);
+      // Vents, top and bottom: slats pressed out of the door, dark behind.
+      for (const [count, y] of [
+        [3, 1.345],
+        [4, 0.265],
+      ] as const) {
+        part(plane(0.154, count * 0.03), dark, x, y - 0.004, face + 0.002, g);
+        part(slats(0.15, count, 0.03, 0.011), door, x, y, face + 0.0025, g);
+      }
+      part(plane(0.048, 0.022), plate, x, 1.235, face + 0.002, g);
+      // A pair shares its middle: each latch is on the edge away from its hinges.
+      const latch = x + (i % 2 ? -0.07 : 0.07);
+      part(box(0.04, 0.124, 0.006), steelDark, latch, 0.8, face + 0.002, g);
+      part(plane(0.028, 0.108), dark, latch, 0.8, face + 0.0065, g);
+      part(rbox(0.011, 0.068, 0.012, 0.004), chrome, latch, 0.795, face + 0.011, g);
+      // Now and then, somebody's padlock.
+      if (pick([0, 0, 1, 0, 0, 1, 0] as const, v, i + 7)) {
+        part(box(0.014, 0.02, 0.004), chrome, latch, 0.752, face + 0.012, g);
+        part(rbox(0.024, 0.026, 0.012, 0.004), brass, latch, 0.733, face + 0.012, g);
+      }
     }
     return g;
   },
