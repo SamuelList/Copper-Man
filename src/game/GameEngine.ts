@@ -118,6 +118,11 @@ const TARGET_FRAME = {
   van: { y: 0.7, size: 1 },
   coworker: { y: 0.4, size: 0.62 },
 } as const;
+/**
+ * From this far off (tiles) that frame is drawn its full size. Nearer, it stops growing on the
+ * screen: round a desk at your elbow it would be wider than the view.
+ */
+const FRAME_FULL_AT = 1.5;
 /** What the worker's body does at each kind of job. */
 const JOB_ACTS: Record<keyof typeof TARGET_FRAME, Act> = {
   fixture: 'wrench',
@@ -1051,7 +1056,9 @@ export class GameEngine {
       // From behind your own eyes the ring is under the thing, out of view: frame the thing.
       const frame = TARGET_FRAME[target.kind];
       if (firstPerson && !s.interaction) {
-        this.focusFrame.show(tx, frame.y, tz, frame.size, color, target.enabled, time);
+        const away = Math.hypot(tx - toWorld(s.player.pos.x), tz - toWorld(s.player.pos.y));
+        const size = frame.size * Math.min(1, away / FRAME_FULL_AT);
+        this.focusFrame.show(tx, frame.y, tz, size, color, target.enabled, time);
       } else this.focusFrame.hide();
     } else this.focusFrame.hide();
     const active = s.interaction;

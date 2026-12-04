@@ -73,8 +73,18 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
  */
 export const ARM_REST = {
   right: { pitch: 0.6, yaw: 0.3 },
-  left: { pitch: 0.55, yaw: 0.6 },
+  left: { pitch: 0.55, yaw: 0.42 },
 } as const;
+/**
+ * The free hand rests a little further out than the one with the wrench in it: reaching for
+ * the work, where the other holds its tool close.
+ */
+const FREE_REACH = 0.17;
+/**
+ * As far out as a hand ever goes. Any further and it could be through the wall you're standing
+ * against (see `SCALE` in hands.ts).
+ */
+const REACH_LIMIT = 0.44;
 const smooth = (t: number) => {
   const u = clamp01(t);
   return u * u * (3 - 2 * u);
@@ -90,7 +100,7 @@ export function handRest(aspect: number): { right: ScreenSpot; left: ScreenSpot 
   const tall = smooth((1.3 - aspect) / 0.55);
   return {
     right: { x: lerp(0.52, 0.56, tall), y: lerp(-0.77, -0.6, tall) },
-    left: { x: lerp(-0.47, -0.62, tall), y: lerp(-0.86, -0.7, tall) },
+    left: { x: lerp(-0.476, -0.62, tall), y: lerp(-0.848, -0.7, tall) },
   };
 }
 
@@ -141,7 +151,7 @@ export function handsPose(input: HandsInput): HandsPose {
   const left: ArmPose = {
     x: rest.left.x + across(drift - fidget),
     y: rest.left.y + dip - breath,
-    reach: 0,
+    reach: FREE_REACH,
     pitch: ARM_REST.left.pitch - pump,
     yaw: ARM_REST.left.yaw,
     twist: 0,
@@ -276,5 +286,6 @@ export function handsPose(input: HandsInput): HandsPose {
     }
   }
 
+  for (const arm of [right, left]) arm.reach = Math.min(arm.reach, REACH_LIMIT);
   return { right, left, jaws };
 }

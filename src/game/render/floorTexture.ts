@@ -52,6 +52,11 @@ const GLOW_RES = 16;
  * reflection is the one place that shows.
  */
 const LAMP_REFLECTION = 3.2;
+/**
+ * The share of that light a scuffed wax throws wide of the reflection instead: the soft glare
+ * around each streak, which is there at any angle.
+ */
+const LAMP_HAZE = 0.07;
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -468,6 +473,7 @@ function standingShadows(ctx: Ctx, level: LevelDef) {
     { reach: 0.09, shade: 22 },
     { reach: 0.15, shade: 15 },
     { reach: 0.22, shade: 9 },
+    { reach: 0.36, shade: 8 },
   ];
   for (const { tile, footprint } of standing) {
     // Out in the sun, things cast their own shadows.
@@ -501,6 +507,8 @@ uniform float uMirrorStrength;
 uniform sampler2D uCeilingGlow;
 uniform sampler2D uRoomRects;
 uniform float uSheen;
+uniform sampler2D uGrain;
+uniform float uGrainOn;
 vec2 copperFloorSlope;
 
 float copperHash( vec2 p ) {
@@ -516,12 +524,13 @@ float copperBlotch( vec2 p ) {
     mix( copperHash( cell + vec2( 0.0, 1.0 ) ), copperHash( cell + vec2( 1.0, 1.0 ) ), f.x ),
     f.y );
 }
-// Specks of grit, 0..1: one to a unit square at most, each where it happened to land.
-float copperSpeck( vec2 p ) {
+// Specks of grit, 0..1: one to a unit square at most, each where it happened to land, and in
+// only as many of the squares as its share says.
+float copperSpeck( vec2 p, float share ) {
   vec2 cell = floor( p );
   vec2 spot = 0.3 + 0.4 * vec2( copperHash( cell + 3.7 ), copperHash( cell + 9.1 ) );
   float size = 0.07 + 0.2 * copperHash( cell + 5.9 );
-  return step( 0.5, copperHash( cell + 17.3 ) ) * ( 1.0 - smoothstep( size * 0.5, size, length( fract( p ) - spot ) ) );
+  return step( 1.0 - share, copperHash( cell + 17.3 ) ) * ( 1.0 - smoothstep( size * 0.5, size, length( fract( p ) - spot ) ) );
 }
 // The room a tile is in, as its rectangle on the plan (see roomRects).
 vec4 copperRoom( vec2 at ) {
@@ -530,6 +539,11 @@ vec4 copperRoom( vec2 at ) {
 float copperWithin( vec2 p, vec4 room ) {
   vec2 inside = step( room.xy, p ) * step( p, room.zw );
   return inside.x * inside.y * step( 0.5, room.z );
+}
+// The same, for something out of focus: fading over the wall rather than stopping at it.
+float copperAbout( vec2 p, vec4 room ) {
+  vec2 inside = min( p - room.xy, room.zw - p );
+  return smoothstep( -0.7, 0.7, min( inside.x, inside.y ) ) * step( 0.5, room.z );
 }
 `;
 
@@ -547,12 +561,22 @@ const FLOOR_SURFACE = /* glsl */ `
   float copperPolish = 1.0 - smoothstep( 0.3, 0.6, roughnessFactor );
   float copperWear = copperBlotch( copperTile * 0.83 + 3.1 ) * 0.5 + copperBlotch( copperTile * 2.9 ) * 0.32 + copperBlotch( copperTile * vec2( 3.1, 11.0 ) ) * 0.18;
   roughnessFactor = clamp( roughnessFactor + ( copperWear - 0.42 ) * 0.4 * copperPolish, 0.045, 1.0 );
-  diffuseColor.rgb *= 1.0 - 0.3 * smoothstep( 0.4, 0.9, copperWear ) * copperPolish;
-  // And up close there's grit trodden into the wax: specks, thickest where it's grubbiest. They
+  // The same grain everything else wears, laid over the floor a few tiles to the repeat and
+  // askew to them: mottled where it's been walked on, with the odd scuff.
+  float copperMottle = ( texture2D( uGrain, mat2( 0.26, 0.17, -0.17, 0.26 ) * copperTile + 0.17 ).r - 0.5 ) * uGrainOn;
+  // The grubbiest of it has an edge, where dirty water dried, and the mottle frays that edge.
+  // (Seen from inside the room, that is, where the floor is most of the view. From above the
+  // same floor is a few pixels a tile.)
+  float copperSeen = 0.35 + 0.65 * uRoofed;
+  float copperDried = smoothstep( 0.525, 0.6, copperWear - copperMottle * 0.8 ) * copperSeen;
+  diffuseColor.rgb *= 1.0 - ( 0.3 * smoothstep( 0.4, 0.9, copperWear ) + 0.14 * copperDried ) * copperPolish;
+  diffuseColor.rgb *= 1.0 + copperMottle * copperPolish * copperSeen;
+  // And up close there's grit trodden into the wax: specks, gathered where it's grubbiest. They
   // are smaller than a pixel a few steps off, so they fade out before they can shimmer.
   float copperNearby = 1.0 - smoothstep( 0.006, 0.024, fwidth( copperTile.x ) + fwidth( copperTile.y ) );
   if ( copperNearby > 0.0 ) {
-    float copperGrit = max( copperSpeck( copperTile * 19.0 + 4.1 ), copperSpeck( copperTile * 43.0 ) * 0.8 );
+    float copperShare = clamp( copperWear * 2.0 - 0.55, 0.08, 0.85 );
+    float copperGrit = max( copperSpeck( copperTile * 19.0 + 4.1, copperShare ), copperSpeck( copperTile * 43.0, copperShare ) * 0.8 );
     diffuseColor.rgb *= 1.0 - 0.42 * copperGrit * ( 0.35 + 0.65 * copperWear ) * copperPolish * copperNearby;
   }
   vec3 copperPaint = texture2D( uFloorPaint, vec2( copperTile.x / uMapSize.x, 1.0 - copperTile.y / uMapSize.y ) ).rgb;
@@ -580,7 +604,9 @@ const FLOOR_SURFACE = /* glsl */ `
  * off the floor up to the ceiling, where `uCeilingGlow` says what hangs. A floor that isn't a
  * perfect mirror scatters that line up and down far more than side to side, which is what
  * draws each lamp out into a streak toward you: three looks along the scatter, each one
- * stretched (by the sampler's own anisotropic filter) to cover its share of it.
+ * stretched (by the sampler's own anisotropic filter) to cover its share of it. Wax that has
+ * been walked on also throws a share of the light much wider (`LAMP_HAZE`): a fourth look, far
+ * out of focus, which is the soft glare a streak sits in.
  */
 const FLOOR_REFLECTION = /* glsl */ `
 {
@@ -629,9 +655,19 @@ const FLOOR_REFLECTION = /* glsl */ `
           copperBack.xz * ( copperFar - copperNear ) / uMapSize, copperAcross * copperWide / uMapSize ).r
           * copperClear * ( i == 1 ? 0.5 : 0.25 );
       }
+      // Wax that feet have scuffed throws some of each lamp's light wide of its reflection: a
+      // soft glare around the streak, there at any angle. One more look, well out of focus.
+      float copperHazeNear = CEILING_HEIGHT / ( copperBack.y + 0.24 );
+      float copperHazeFar = CEILING_HEIGHT / max( copperBack.y - 0.12, 0.06 );
+      float copperHazeMid = ( copperHazeNear + copperHazeFar ) * 0.5;
+      vec2 copperHazeAt = copperHere + copperBack.xz * copperHazeMid;
+      float copperHaze = textureGrad( uCeilingGlow, copperHazeAt / uMapSize,
+        copperBack.xz * ( copperHazeFar - copperHazeNear ) / uMapSize, copperAcross * max( 0.6, copperHazeMid * 0.22 ) / uMapSize ).r
+        * min( 1.0, copperAbout( copperHazeAt, copperRoomHere ) + copperAbout( copperHazeAt, copperRoomThere ) * copperJoined )
+        * ( 0.3 + 0.7 * copperGlance * copperGlance ) * ( 1.0 - roughnessFactor );
       // The lamps are the colour of the light they give the room.
       vec3 copperWarmth = copperLight / max( max( copperLight.r, copperLight.g ), max( copperLight.b, 1e-3 ) );
-      outgoingLight += copperWarmth * min( copperLamps * copperFresnel * copperGloss * LAMP_REFLECTION, 7.0 ) * copperRoof;
+      outgoingLight += copperWarmth * min( copperLamps * copperFresnel * copperGloss * LAMP_REFLECTION + copperHaze * LAMP_HAZE, 7.0 ) * copperRoof;
       // Without the mirror, at least the pale ceiling shows in the wax.
       outgoingLight += vec3( 0.4, 0.39, 0.36 ) * copperLight * copperFresnel * copperGloss * copperRoof * uSheen;
     }
@@ -696,7 +732,8 @@ export function createFloorMaterial(
   const number = (v: number) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
   const constants =
     `#define CEILING_HEIGHT ${number(ceilingHeight)}\n` +
-    `#define LAMP_REFLECTION ${number(LAMP_REFLECTION * FITTING_PEAK)}\n`;
+    `#define LAMP_REFLECTION ${number(LAMP_REFLECTION * FITTING_PEAK)}\n` +
+    `#define LAMP_HAZE ${number(LAMP_REFLECTION * FITTING_PEAK * LAMP_HAZE)}\n`;
   // Physical, for `specularIntensity`: a waxed floor seen at a glancing angle would otherwise
   // mirror the whole (very bright) studio environment and wash out.
   const material = shadeWithWorld(

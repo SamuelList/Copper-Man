@@ -59,7 +59,7 @@ export const LOOKS: Record<ViewMode, ViewLook> = {
     grain: 0.026,
     shadowTint: [0.99, 0.99, 1.01],
     highlightTint: [1.05, 1.02, 0.95],
-    mirror: 1.4,
+    mirror: 1.9,
     adaptation: 1.1,
   },
 };

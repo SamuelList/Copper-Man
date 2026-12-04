@@ -48,7 +48,7 @@ export const PALETTE = {
 /** Floor colours per room kind: [base, accent]. */
 export const FLOORS: Record<RoomKind | 'doorway', [number, number]> = {
   exterior: [0x494c51, 0x54585e],
-  hallway: [0xa8a69b, 0x8c877b],
+  hallway: [0xc4bfb0, 0xa39b8b],
   classroom: [0xb98c5a, 0xa57a4c],
   restroom: [0xe3eaec, 0xbfcbd0],
   closet: [0x8e9196, 0x80838a],

@@ -77,13 +77,13 @@ type Pair = readonly [number, number];
 /**
  * How a hand is held at rest, as its owner sees it (x to the right, y up, z toward you),
  * written for the right hand; the left is its mirror image. A fist stands a handle up in
- * front of the shoulder, tipped a little away and outward, knuckles ahead. An open hand hangs
- * palm down in front of the other one, its back up and toward you, fingers curling in toward
- * the middle of the view.
+ * front of the shoulder, tipped a little away and outward, knuckles ahead. An open hand
+ * reaches ahead from a low wrist, its back up, toward you and turned a little outward, so
+ * that the thumb hangs below the first finger.
  */
 const HOLD = {
   fist: { up: [0.234, 0.96, 0.175], ahead: [-0.28, 0.2, -1] },
-  open: { up: [-0.3, 0.75, 0.6], ahead: [-0.72, 0.18, -0.67] },
+  open: { up: [0.306, 0.685, 0.661], ahead: [-0.443, 0.717, -0.538] },
 } as const satisfies Record<string, { up: Triple; ahead: Triple }>;
 
 /** The turn that stands `up` upright and points -z as near `ahead` as that allows. */
@@ -113,20 +113,23 @@ interface Grasp {
   closed?: boolean;
 }
 
-/** Loose, the way a hand hangs when it has nothing to do: fingers curled, the small ones most. */
+/**
+ * Loose, the way a hand is when it has nothing to do: the first finger leads, crooked at each
+ * joint, the rest curl in under it, and the thumb lies alongside.
+ */
 const OPEN: Grasp = {
   fingers: [
-    [-0.42, -0.85, -0.6],
-    [-0.52, -0.95, -0.65],
-    [-0.64, -1.0, -0.7],
-    [-0.76, -1.05, -0.72],
+    [-0.7, -0.45, -0.8],
+    [-0.95, -0.75, -0.6],
+    [-1.05, -0.8, -0.6],
+    [-1.1, -0.85, -0.6],
   ],
-  spread: 0.035,
+  spread: 0.02,
   thumb: [
-    [0.016, -0.004, -0.01],
-    [0.0275, -0.009, -0.0245],
-    [0.035, -0.015, -0.0365],
-    [0.037, -0.023, -0.046],
+    [0.017, -0.005, -0.011],
+    [0.029, -0.01, -0.025],
+    [0.0355, -0.0145, -0.038],
+    [0.038, -0.019, -0.049],
   ],
 };
 
@@ -155,7 +158,7 @@ const FINGERS = [
   { lengths: [0.0172, 0.011, 0.0082], radius: 0.0059, set: -0.0502 },
   { lengths: [0.0134, 0.0088, 0.0072], radius: 0.0053, set: -0.0462 },
 ] as const;
-const THUMB = [0.0088, 0.0067, 0.006] as const;
+const THUMB = [0.0092, 0.0076, 0.0068] as const;
 
 /** Leather that's been worked in, and painted iron that's been knocked about. */
 const GRIME: Wear = { scale: 52, amount: 0.86, tint: [0.36, 0.3, 0.2], seed: 5 };
@@ -331,6 +334,13 @@ export class Hands {
       if (grasp.closed) {
         const heel = part(capsule(0.0105, 0.02), leather, -thumbward * 0.002, -0.0135, -0.0225, g);
         heel.rotation.z = Math.PI / 2;
+      } else {
+        // An open hand shows the web of hide between the thumb and the first finger.
+        part(sphere(0.0098, 12, 8), leather, thumbward * 0.0218, -0.0062, -0.0305, g).scale.set(
+          1.05,
+          0.62,
+          1.5,
+        );
       }
       return g;
     };
@@ -365,15 +375,15 @@ export class Hands {
         tube(0.0232, 0.0238, 0.007, crease, -0.1155),
       );
       // The cuff: ribbed knit drawn in at the wrist, and the blue line at its edge.
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 12; i++) {
         const wide = i % 2 === 0;
         forearm.add(
           tube(
-            wide ? 0.0224 : 0.0215,
-            wide ? 0.0228 : 0.0219,
-            0.0034,
+            wide ? 0.0224 : 0.0216,
+            wide ? 0.0228 : 0.022,
+            0.0023,
             wide ? rib : ribDeep,
-            -0.1212 - i * 0.0032,
+            -0.1209 - i * 0.00215,
           ),
         );
       }
