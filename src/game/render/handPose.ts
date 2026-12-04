@@ -66,6 +66,15 @@ export interface HandsPose {
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * Which way each forearm points at rest: up from below the view (`pitch`) and in toward the
+ * middle of it (`yaw`), radians.
+ */
+export const ARM_REST = {
+  right: { pitch: 0.6, yaw: 0.3 },
+  left: { pitch: 0.55, yaw: 0.6 },
+} as const;
 const smooth = (t: number) => {
   const u = clamp01(t);
   return u * u * (3 - 2 * u);
@@ -80,8 +89,8 @@ export function handRest(aspect: number): { right: ScreenSpot; left: ScreenSpot 
   // 0 on a wide screen, 1 on an upright one.
   const tall = smooth((1.3 - aspect) / 0.55);
   return {
-    right: { x: lerp(0.36, 0.52, tall), y: lerp(-0.86, -0.58, tall) },
-    left: { x: lerp(-0.42, -0.6, tall), y: lerp(-0.98, -0.7, tall) },
+    right: { x: lerp(0.52, 0.56, tall), y: lerp(-0.77, -0.6, tall) },
+    left: { x: lerp(-0.47, -0.62, tall), y: lerp(-0.86, -0.7, tall) },
   };
 }
 
@@ -125,16 +134,16 @@ export function handsPose(input: HandsInput): HandsPose {
     x: rest.right.x + across(drift + fidget),
     y: rest.right.y + dip + breath,
     reach: 0,
-    pitch: 0.26 + pump,
-    yaw: 0.24,
+    pitch: ARM_REST.right.pitch + pump,
+    yaw: ARM_REST.right.yaw,
     twist: 0,
   };
   const left: ArmPose = {
     x: rest.left.x + across(drift - fidget),
     y: rest.left.y + dip - breath,
     reach: 0,
-    pitch: 0.16 - pump,
-    yaw: 0.2,
+    pitch: ARM_REST.left.pitch - pump,
+    yaw: ARM_REST.left.yaw,
     twist: 0,
   };
   let jaws = 0;

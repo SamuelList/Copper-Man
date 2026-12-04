@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import { bake } from './batching';
-import { ACT_SECONDS, handsPose, type ArmPose, type HandAct, type HandJob } from './handPose';
+import {
+  ACT_SECONDS,
+  ARM_REST,
+  handsPose,
+  type ArmPose,
+  type HandAct,
+  type HandJob,
+} from './handPose';
 import { onOverlay } from './layers';
 import type { MaterialKit } from './materials';
 import { metals } from './models/common';
-import { cyl, ico, part, rbox, sphere, torus } from './models/parts';
+import { box, capsule, cyl, ico, part, rbox, sphere, torus, turn } from './models/parts';
+import { soil, type Wear } from './wear';
 
 export interface HandsState {
   /** Stride from the first-person camera: where it is in its cycle, and how hard (0..2). */
@@ -32,6 +40,12 @@ interface Arm {
   pivot: THREE.Group;
   /** The wrist, at the end of the forearm. */
   hand: THREE.Group;
+  /** The glove hanging loose and open, and how the wrist is set when it is… */
+  open: THREE.Object3D;
+  loose: THREE.Quaternion;
+  /** …and closed round something. */
+  fist: THREE.Object3D;
+  tight: THREE.Quaternion;
 }
 
 const JOBS: readonly HandJob[] = ['fixture', 'door', 'van', 'coworker'];
@@ -44,16 +58,114 @@ const DEPTH = 0.17;
  * on screen (everything stays along the same line of sight) but keeps it all closer than the
  * worker can get to a wall, so a hand never pokes through one.
  */
-const SCALE = 0.7;
+const SCALE = 0.62;
+/**
+ * Where a handle runs through a closed fist, from the wrist: this far to the palm's side, and
+ * this far ahead.
+ */
+const GRIP = { across: 0.0155, ahead: 0.0415 };
+/**
+ * A heavy handle doesn't sit square across the palm: it runs from the first knuckle back to
+ * the heel of the hand. This is how far its top tips ahead of the fist that holds it.
+ */
+const WRENCH_LEAN = -0.32;
+
+type Triple = readonly [number, number, number];
+
+/**
+ * How a hand is held at rest, as its owner sees it (x to the right, y up, z toward you),
+ * written for the right hand; the left is its mirror image. A fist stands a handle up in
+ * front of the shoulder, tipped a little away and outward, knuckles ahead. An open hand hangs
+ * in front of the other one with its back to you, fingers toward the middle of the view.
+ */
+const HOLD = {
+  fist: { up: [0.234, 0.96, 0.175], ahead: [-0.28, 0.2, -1] },
+  open: { up: [-0.48, 0.42, 0.77], ahead: [-0.7, 0.33, -0.63] },
+} as const satisfies Record<string, { up: Triple; ahead: Triple }>;
+
+/** The turn that stands `up` upright and points -z as near `ahead` as that allows. */
+function facing(up: Triple, ahead: Triple, side: 1 | -1): THREE.Quaternion {
+  const y = new THREE.Vector3(up[0] * side, up[1], up[2]).normalize();
+  const z = new THREE.Vector3(-ahead[0] * side, -ahead[1], -ahead[2]);
+  const x = new THREE.Vector3().crossVectors(y, z).normalize();
+  z.crossVectors(x, y);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
 
 const ease = (from: number, to: number, rate: number, dt: number) =>
   from + (to - from) * (1 - Math.exp(-rate * dt));
 
 /**
- * The worker's own hands, as seen in first person: sleeves in their shirt colour, work gloves,
- * a pipe wrench in the right and, once there's scrap in the bag, the sack in the left. They
- * swing with the stride, lag a little behind a quick turn, come up to whatever you're working
- * on, and act out the one-offs: a swig of energy drink, a throw, a snip, hands up when caught.
+ * The shape of a hand. Fingers are three joints each, index first, in radians (curled toward
+ * the palm is negative). The thumb is given joint by joint from inside the palm to its tip, as
+ * (toward the thumb's own side, up, ahead) with the hand palm down, because a thumb goes
+ * where it likes.
+ */
+interface Grasp {
+  fingers: readonly Triple[];
+  /** Fanned apart (positive) or pressed together. */
+  spread: number;
+  thumb: readonly [Triple, Triple, Triple, Triple];
+  /** Closed: the heel of the hand comes up to meet the fingertips. */
+  closed?: boolean;
+}
+
+/** Loose and open, the way a hand hangs when it has nothing to do. */
+const OPEN: Grasp = {
+  fingers: [
+    [-0.3, -0.7, -0.5],
+    [-0.38, -0.78, -0.55],
+    [-0.48, -0.82, -0.58],
+    [-0.58, -0.85, -0.6],
+  ],
+  spread: 0.035,
+  thumb: [
+    [0.016, -0.004, -0.01],
+    [0.0275, -0.009, -0.0245],
+    [0.035, -0.015, -0.0365],
+    [0.037, -0.023, -0.046],
+  ],
+};
+
+/** Wrapped round a handle, thumb over the fingertips. */
+const FIST: Grasp = {
+  fingers: [
+    [-1.3, -0.92, -0.9],
+    [-1.35, -0.9, -0.9],
+    [-1.38, -0.9, -0.9],
+    [-1.42, -0.95, -0.9],
+  ],
+  spread: 0,
+  thumb: [
+    [0.016, -0.004, -0.01],
+    [0.0235, -0.0125, -0.0225],
+    [0.021, -0.0285, -0.027],
+    [0.0105, -0.035, -0.0335],
+  ],
+  closed: true,
+};
+
+/** Each finger from the knuckle: how long its three bones are, and how thick the glove is on it. */
+const FINGERS = [
+  { lengths: [0.0172, 0.0108, 0.0082], radius: 0.0056, set: -0.05 },
+  { lengths: [0.0186, 0.0116, 0.0086], radius: 0.0058, set: -0.0518 },
+  { lengths: [0.0172, 0.011, 0.0082], radius: 0.0055, set: -0.0502 },
+  { lengths: [0.0134, 0.0088, 0.0072], radius: 0.0049, set: -0.0462 },
+] as const;
+const THUMB = [0.0088, 0.0067, 0.006] as const;
+
+/** Leather that's been worked in, and painted iron that's been knocked about. */
+const GRIME: Wear = { scale: 46, amount: 0.72, tint: [0.42, 0.37, 0.3], seed: 5 };
+const RUST: Wear = { scale: 85, amount: 0.5, tint: [0.62, 0.45, 0.36], seed: 9 };
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The worker's own hands, as seen in first person: jacket sleeves in their colour with a knitted
+ * cuff, leather work gloves, a pipe wrench held upright in the right and, once there's scrap in
+ * the bag, the sack in the left. They swing with the stride, lag a little behind a quick turn,
+ * come up to whatever you're working on, and act out the one-offs: a swig of energy drink, a
+ * throw, a snip, hands up when caught.
  *
  * Where they sit comes from `handPose.ts`, which places them on the screen rather than in the
  * world: the same spot on a wide monitor and on a phone held upright, clear of the thumb
@@ -72,6 +184,8 @@ export class Hands {
   private readonly cushion: THREE.Object3D;
   private readonly jobs: Record<HandJob, number> = { fixture: 0, door: 0, van: 0, coworker: 0 };
   private carry = 0;
+  /** How closed the left hand is round something, 0..1. */
+  private clasp = 0;
   private act: { id: HandAct; age: number } | null = null;
   private swayX = 0;
   private swayY = 0;
@@ -83,66 +197,224 @@ export class Hands {
   private readonly hang = new THREE.Quaternion();
 
   constructor(kit: MaterialKit, shirt: number) {
-    const sleeve = kit.get(shirt, { roughness: 0.9 });
-    const cuff = kit.get(new THREE.Color(shirt).multiplyScalar(0.6).getHex(), { roughness: 0.9 });
-    const leather = kit.get(0xb8894f, { roughness: 0.8 });
-    const palm = kit.get(0x9a6f3c, { roughness: 0.85 });
-    const knit = kit.get(0x6b6f76, { roughness: 1 });
-    const { steel, steelDark, brass, chrome } = metals(kit);
+    // A work jacket: darker and duller than the shirt it's worn over.
+    const cloth = new THREE.Color(shirt);
+    const dull = (by: number) =>
+      cloth.clone().lerp(new THREE.Color(0x6a705e), 0.5).multiplyScalar(by).getHex();
+    const sleeve = kit.get(dull(0.6), { roughness: 0.96, flat: false });
+    const crease = kit.get(dull(0.44), { roughness: 0.96, flat: false });
+    const rib = kit.get(dull(0.33), { roughness: 1, flat: false });
+    const trim = kit.get(0x5870b8, { roughness: 0.9, flat: false });
+    // Split cowhide gone the colour of the work.
+    const leather = kit.get(0xe8c480, { roughness: 0.8, flat: false });
+    const hem = kit.get(0xb8935a, { roughness: 0.85, flat: false });
+    const { steelDark, brass, chrome } = metals(kit);
+
+    /** A tube along the arm (the first radius is the end toward the hand). */
+    const tube = (toHand: number, toElbow: number, length: number, m: THREE.Material, z: number) =>
+      turn(part(cyl(toHand, toElbow, length, 16), m, 0, 0, z), -Math.PI / 2);
+
+    /** Padded bones end to end through `points`, their round ends making the knuckles. */
+    const strand = (into: THREE.Object3D, points: THREE.Vector3[], radii: readonly number[]) => {
+      for (let i = 0; i < points.length - 1; i++) {
+        const from = points[i]!;
+        const to = points[i + 1]!;
+        // Lengths are rounded so that fingers share shapes.
+        const length = Math.round(from.distanceTo(to) * 2500) / 2500;
+        const bone = part(capsule(radii[i]!, length), leather, 0, 0, 0, into);
+        bone.position.copy(from).add(to).multiplyScalar(0.5);
+        bone.quaternion.setFromUnitVectors(UP, to.clone().sub(from).normalize());
+      }
+    };
+
+    /**
+     * A work glove, modelled palm down with its fingers pointing ahead (-z) and the wrist at
+     * the origin; `side` is 1 for a right hand, whose thumb is on its left.
+     */
+    const glove = (side: 1 | -1, grasp: Grasp) => {
+      const g = new THREE.Group();
+      const thumbward = -side;
+      // The palm, the back of the hand domed over it, and the heel on the little finger's side.
+      part(rbox(0.045, 0.015, 0.05, 0.007), leather, 0, -0.0005, -0.026, g);
+      part(sphere(0.0225, 26, 16), leather, 0, 0.002, -0.0275, g).scale.set(1, 0.33, 1.1);
+      part(sphere(0.0105, 12, 8), leather, -thumbward * 0.0138, -0.0035, -0.021, g).scale.set(
+        0.9,
+        0.8,
+        1.7,
+      );
+      // The wrist, round so that it sits in the sleeve's cuff however the hand is turned, and
+      // the hem of the glove about it.
+      part(sphere(0.0206, 14, 10), leather, 0, 0, 0.001, g);
+      g.add(tube(0.0221, 0.0224, 0.0036, hem, -0.0035));
+      FINGERS.forEach((finger, i) => {
+        const fan = -thumbward * (1.5 - i) * grasp.spread;
+        const at = new THREE.Vector3(thumbward * (0.0168 - i * 0.0112), -0.001, finger.set);
+        const points = [at.clone()];
+        let bend = 0;
+        finger.lengths.forEach((length, joint) => {
+          bend += grasp.fingers[i]![joint]!;
+          const along = new THREE.Vector3(0, Math.sin(bend), -Math.cos(bend)).applyAxisAngle(
+            UP,
+            fan,
+          );
+          points.push(at.addScaledVector(along, length).clone());
+        });
+        strand(g, points, [finger.radius, finger.radius * 0.95, finger.radius * 0.9]);
+      });
+      strand(
+        g,
+        grasp.thumb.map(([out, up, ahead]) => new THREE.Vector3(thumbward * out, up, ahead)),
+        THUMB,
+      );
+      if (grasp.closed) {
+        const heel = part(capsule(0.0105, 0.02), leather, -thumbward * 0.002, -0.0135, -0.0225, g);
+        heel.rotation.z = Math.PI / 2;
+      }
+      return g;
+    };
+
+    /** Work dirt into something just baked, before it's ever drawn. */
+    const weather = <T extends THREE.Object3D>(baked: T, wear: Wear): T => {
+      baked.traverse((o) => {
+        const { position, color } = (o as THREE.Mesh).geometry?.attributes ?? {};
+        if (position && color) soil(position.array, color.array as Float32Array, wear);
+      });
+      return baked;
+    };
 
     const arm = (side: 1 | -1): Arm => {
       const pivot = new THREE.Group();
       const forearm = new THREE.Group();
-      part(rbox(0.027, 0.025, 0.126, 0.009), sleeve, 0, 0, -0.063, forearm);
-      part(rbox(0.031, 0.029, 0.016, 0.006), cuff, 0, 0, -0.124, forearm);
+      forearm.add(
+        tube(0.0222, 0.031, 0.122, sleeve, -0.061),
+        // Where the sleeve bunches up against its cuff.
+        tube(0.0246, 0.0252, 0.012, sleeve, -0.106),
+        tube(0.0232, 0.0238, 0.007, crease, -0.1155),
+      );
+      // The cuff: ribbed knit drawn in at the wrist, with a stripe of blue at its edge.
+      for (let i = 0; i < 6; i++) {
+        const wide = i % 2 === 0;
+        forearm.add(
+          tube(wide ? 0.0224 : 0.0214, wide ? 0.0228 : 0.0218, 0.0038, rib, -0.1212 - i * 0.0036),
+        );
+      }
+      forearm.add(
+        tube(0.0222, 0.0226, 0.0034, trim, -0.1432),
+        tube(0.0214, 0.0218, 0.003, trim, -0.1464),
+      );
       pivot.add(bake(forearm, kit));
 
       const hand = new THREE.Group();
       hand.position.set(0, 0, -FOREARM);
       pivot.add(hand);
-      // A work glove: knitted wrist, leather back, fingers curled round whatever it's holding.
-      const glove = new THREE.Group();
-      part(rbox(0.026, 0.022, 0.014, 0.005), knit, 0, 0, 0.012, glove);
-      part(rbox(0.033, 0.026, 0.032, 0.009), leather, 0, 0, -0.012, glove);
-      for (let finger = 0; finger < 4; finger++) {
-        const x = (finger - 1.5) * 0.008;
-        // The knuckle, then the tip tucked back under it.
-        part(rbox(0.0074, 0.013, 0.013, 0.003), leather, x, 0.001, -0.032, glove);
-        part(rbox(0.0072, 0.009, 0.015, 0.003), palm, x, -0.011, -0.026, glove);
-      }
-      const thumb = part(rbox(0.01, 0.011, 0.026, 0.004), leather, -side * 0.019, 0.004, -0.018);
-      thumb.rotation.y = -side * 0.3;
-      glove.add(thumb);
-      hand.add(bake(glove, kit));
+      // Both shapes of the hand are made now; `update` shows whichever it's in.
+      const open = weather(bake(glove(side, OPEN), kit), GRIME);
+      // A fist is turned thumb uppermost, round a handle that stands upright.
+      const closed = glove(side, FIST);
+      closed.rotation.z = (-side * Math.PI) / 2;
+      const fist = weather(bake(closed, kit), { ...GRIME, seed: 6 });
+      hand.add(open, fist);
       this.root.add(pivot);
-      return { pivot, hand };
+
+      // The wrist is set so that a resting arm holds its hand the way `HOLD` describes.
+      const rest = ARM_REST[side === 1 ? 'right' : 'left'];
+      const lie = new THREE.Quaternion()
+        .setFromEuler(new THREE.Euler(rest.pitch, side * rest.yaw, 0))
+        .invert();
+      const loose = lie.clone().multiply(facing(HOLD.open.up, HOLD.open.ahead, side));
+      const tight = lie.clone().multiply(facing(HOLD.fist.up, HOLD.fist.ahead, side));
+      return { pivot, hand, open, fist, loose, tight };
     };
     this.right = arm(1);
     this.left = arm(-1);
 
-    /** Something held in a fist: its handle runs through the grip, tipped to point ahead. */
-    const held = (build: (into: THREE.Group) => void, into: THREE.Group, tip = -1.05) => {
+    /**
+     * Something held in a fist. Built standing up (+y) with the fist's grip at its origin;
+     * `lean` tips its top away from you (about -1.5 lays it flat, pointing ahead).
+     */
+    const held = (
+      build: (into: THREE.Group) => void,
+      arm: Arm,
+      side: 1 | -1,
+      lean = 0,
+      size = 1,
+    ) => {
       const model = new THREE.Group();
       build(model);
+      model.scale.setScalar(size);
       const baked = bake(model, kit);
-      baked.position.set(0, 0.002, -0.02);
-      baked.rotation.x = tip;
-      into.add(baked);
+      baked.position.set(-side * GRIP.across, 0, -GRIP.ahead);
+      baked.rotation.x = lean;
+      arm.hand.add(baked);
       return baked;
     };
 
-    // A pipe wrench: rubber grip in the fist, a steel jaw hooked over the top.
-    const grip = kit.get(0xc62828, { roughness: 0.6 });
-    this.wrench = held((w) => {
-      part(cyl(0.0072, 0.0072, 0.05, 8), grip, 0, 0.004, 0, w);
-      part(cyl(0.0052, 0.0056, 0.044, 8), steel, 0, 0.05, 0, w);
-      part(rbox(0.012, 0.034, 0.012, 0.002), steel, 0.003, 0.086, 0, w);
-      part(rbox(0.028, 0.01, 0.012, 0.002), steel, 0.012, 0.102, 0, w);
-      part(rbox(0.02, 0.009, 0.012, 0.002), steelDark, 0.013, 0.077, 0, w);
-      part(cyl(0.008, 0.008, 0.009, 8), steelDark, 0.003, 0.064, 0, w);
-    }, this.right.hand);
+    // A Stillson pipe wrench, the foot-and-a-half kind. From the bottom: a handle dipped in
+    // red, the bare bar above it, the heel jaw that is the top of the bar, and round that the
+    // housing, with the hook jaw riding through it on a knurled nut. Its jaws open to the left.
+    const dip = kit.get(0xa82a20, { roughness: 0.5, metalness: 0.05, flat: false });
+    const dipDark = kit.get(0x6e1712, { roughness: 0.6, metalness: 0.05, flat: false });
+    const bar = kit.get(0x4a423c, { roughness: 0.68, metalness: 0.4 });
+    const barEdge = kit.get(0x6c625a, { roughness: 0.52, metalness: 0.5, flat: false });
+    const iron = kit.get(0x58493f, { roughness: 0.52, metalness: 0.5, flat: false });
+    const ironDark = kit.get(0x41362f, { roughness: 0.62, metalness: 0.45 });
+    const paint = kit.get(0x6b4a3a, { roughness: 0.6, metalness: 0.3, flat: false });
+    const bright = kit.get(0x8f8378, { roughness: 0.38, metalness: 0.62, flat: false });
+    const hollow = kit.get(0x1b1918, { roughness: 0.95 });
+    /** A row of teeth across a jaw. */
+    const teeth = (into: THREE.Group, x: number, y: number, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const tooth = part(
+          box(0.0024, 0.0024, 0.0102),
+          bright,
+          x + (i - (count - 1) / 2) * 0.0027,
+          y,
+          0,
+          into,
+        );
+        tooth.rotation.z = Math.PI / 4;
+      }
+    };
+    this.wrench = weather(
+      held(
+        (w) => {
+          part(rbox(0.0128, 0.084, 0.0112, 0.0035), dip, 0, -0.016, 0, w);
+          part(rbox(0.0138, 0.0036, 0.0122, 0.0012), dipDark, 0, 0.0256, 0, w);
+          // The bar: a web between two flanges.
+          part(box(0.0092, 0.062, 0.0046), bar, 0, 0.055, 0, w);
+          for (const edge of [-1, 1]) {
+            part(rbox(0.0032, 0.062, 0.0088, 0.001), barEdge, edge * 0.005, 0.055, 0, w);
+          }
+          // The heel jaw, teeth up.
+          part(rbox(0.0142, 0.024, 0.0108, 0.0018), iron, -0.0004, 0.0945, 0, w);
+          teeth(w, -0.0004, 0.1068, 5);
+          // The housing, and the pin it rocks on.
+          part(rbox(0.038, 0.0225, 0.0156, 0.0038), paint, 0.0115, 0.0925, 0, w);
+          turn(part(cyl(0.0018, 0.0018, 0.0164, 8), bright, -0.002, 0.0878, 0, w), Math.PI / 2);
+          // The hook jaw: a shank up through the housing, turned over at the top, teeth down.
+          part(rbox(0.0112, 0.068, 0.0104, 0.002), iron, 0.0185, 0.102, 0, w);
+          part(rbox(0.035, 0.0155, 0.0112, 0.0052), iron, 0.0066, 0.1295, 0, w);
+          part(rbox(0.0165, 0.0056, 0.0108, 0.001), ironDark, 0.0006, 0.1206, 0, w);
+          teeth(w, 0.0006, 0.1176, 6);
+          part(rbox(0.0034, 0.008, 0.0108, 0.0012), hollow, 0.0185, 0.1128, 0, w);
+          // The nut that sets the gap, knurled, and the rest of the shank hanging below it.
+          part(cyl(0.0092, 0.0092, 0.0112, 16), bright, 0.0185, 0.0752, 0, w);
+          for (const ring of [-1, 0, 1]) {
+            part(cyl(0.0095, 0.0095, 0.0011, 16), ironDark, 0.0185, 0.0752 + ring * 0.0032, 0, w);
+          }
+          part(rbox(0.0088, 0.03, 0.0094, 0.0018), iron, 0.0185, 0.0545, 0, w);
+          for (let i = 0; i < 7; i++) {
+            part(box(0.0018, 0.0019, 0.0094), ironDark, 0.023, 0.0432 + i * 0.0038, 0, w);
+          }
+        },
+        this.right,
+        1,
+        WRENCH_LEAN,
+      ),
+      RUST,
+    );
 
-    // A key, pinched out in front.
+    // A key, held out in front between thumb and knuckle.
     this.key = held(
       (k) => {
         const bow = part(torus(0.0085, 0.0026, 6, 12), brass, 0, 0.012, 0, k);
@@ -151,11 +423,16 @@ export class Hands {
         part(rbox(0.0034, 0.006, 0.006, 0.001), brass, 0, 0.044, -0.005, k);
         part(rbox(0.0034, 0.005, 0.0045, 0.001), brass, 0, 0.034, -0.0045, k);
       },
-      this.right.hand,
-      -1.45,
+      this.right,
+      1,
+      -1.25,
+      1.3,
     );
+    this.key.position.y += 0.022;
+    this.key.position.z -= 0.004;
 
     // Bolt cutters: long red handles, short jaws that close on the snip.
+    const grip = kit.get(0xc62828, { roughness: 0.6 });
     const HINGE = 0.036;
     const blade = (side: 1 | -1) => {
       // Modelled around the hinge, where the jaws start, so it can turn about it.
@@ -170,8 +447,9 @@ export class Hands {
     this.blades = [blade(1), blade(-1)];
     const cutterBody = new THREE.Group();
     cutterBody.add(...this.blades);
-    cutterBody.position.set(0, 0.002, -0.02);
-    cutterBody.rotation.x = -1.2;
+    cutterBody.position.set(-GRIP.across, 0.004, -GRIP.ahead);
+    cutterBody.rotation.x = -1.0;
+    cutterBody.scale.setScalar(1.3);
     this.cutters.add(cutterBody);
     this.right.hand.add(this.cutters);
 
@@ -183,8 +461,9 @@ export class Hands {
     body.scale.set(1, 1.15, 0.9);
     part(cyl(0.009, 0.02, 0.022, 8), burlap, 0, -0.012, 0, bag);
     part(cyl(0.0105, 0.0105, 0.005, 8), twine, 0, -0.006, 0, bag);
+    bag.scale.setScalar(1.25);
     this.sack.add(bake(bag, kit));
-    this.sack.position.set(0, -0.008, -0.02);
+    this.sack.position.set(GRIP.across, -0.024, -GRIP.ahead);
     this.left.hand.add(this.sack);
 
     // An energy drink.
@@ -201,8 +480,10 @@ export class Hands {
         part(cyl(0.0105, 0.012, 0.004, 12), chrome, 0, 0.036, 0, c);
         part(cyl(0.012, 0.0105, 0.004, 12), chrome, 0, -0.012, 0, c);
       },
-      this.left.hand,
-      -0.5,
+      this.left,
+      -1,
+      -0.1,
+      1.15,
     );
 
     // A whoopee cushion.
@@ -219,8 +500,10 @@ export class Hands {
         bladder.scale.set(1, 1, 0.4);
         part(cyl(0.005, 0.008, 0.018, 8), kit.get(0xc2185b, { roughness: 0.55 }), 0, 0.076, 0, c);
       },
-      this.left.hand,
-      -0.6,
+      this.left,
+      -1,
+      -0.3,
+      1.15,
     );
 
     this.root.scale.setScalar(SCALE);
@@ -272,8 +555,20 @@ export class Hands {
       act,
       time,
     });
-    this.place(this.right, pose.right, 1);
-    this.place(this.left, pose.left, -1);
+    // And the left: a can or a cushion for a moment, the sack while there's scrap in it.
+    this.can.visible = act?.id === 'drink';
+    this.cushion.visible = act?.id === 'throw' && act.t < 0.5;
+    const sack = this.carry > 0.02 && !this.can.visible && !this.cushion.visible;
+    this.sack.visible = sack;
+    // The right hand always has something in it; the left closes round what it's given.
+    const holding = sack || this.can.visible || this.cushion.visible;
+    this.clasp = ease(this.clasp, holding ? 1 : 0, 14, dt);
+    this.left.fist.visible = this.clasp > 0.5;
+    this.left.open.visible = !this.left.fist.visible;
+    this.right.open.visible = false;
+
+    this.place(this.right, pose.right, 1, 1);
+    this.place(this.left, pose.left, -1, this.clasp);
 
     // What's in the right hand: the cutters for a snip, a key at a lock, otherwise the wrench.
     const snipping = act?.id === 'snip';
@@ -284,11 +579,6 @@ export class Hands {
     this.blades[0].rotation.z = -open;
     this.blades[1].rotation.z = open;
 
-    // And the left: a can or a cushion for a moment, the sack while there's scrap in it.
-    this.can.visible = act?.id === 'drink';
-    this.cushion.visible = act?.id === 'throw' && act.t < 0.5;
-    const sack = this.carry > 0.02 && !this.can.visible && !this.cushion.visible;
-    this.sack.visible = sack;
     if (sack) {
       // It hangs straight down whatever the arm is doing, and swings with the stride.
       this.hang.copy(this.left.pivot.quaternion).multiply(this.left.hand.quaternion).invert();
@@ -301,12 +591,14 @@ export class Hands {
   }
 
   /** Put a glove where its pose says; the elbow trails behind and below it, off the screen. */
-  private place(arm: Arm, pose: ArmPose, side: 1 | -1) {
+  private place(arm: Arm, pose: ArmPose, side: 1 | -1, closed: number) {
     const depth = DEPTH * (1 + pose.reach);
     const half = depth * this.tan;
     arm.pivot.rotation.set(pose.pitch, side * pose.yaw, 0);
     this.reach.set(0, 0, -FOREARM).applyEuler(arm.pivot.rotation);
     arm.pivot.position.set(pose.x * half * this.aspect, pose.y * half, -depth).sub(this.reach);
-    arm.hand.rotation.z = pose.twist;
+    // The wrist is set for what the hand is doing, then the hand turns about its own length.
+    arm.hand.quaternion.slerpQuaternions(arm.loose, arm.tight, closed);
+    arm.hand.rotateZ(pose.twist);
   }
 }
