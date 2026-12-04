@@ -10,7 +10,7 @@ import { box, cyl, ico, part, pick, plane, rbox, slats, sphere, torus } from './
  */
 
 /** School-locker blue, before the knocks. */
-const LOCKER_BLUE = 0x64799a;
+const LOCKER_BLUE = 0x6f8caa;
 
 /** Material the boiler fire uses; the world flickers its glow. */
 export const fireMaterial = (kit: MaterialKit) =>
