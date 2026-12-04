@@ -76,11 +76,12 @@ type Triple = readonly [number, number, number];
  * How a hand is held at rest, as its owner sees it (x to the right, y up, z toward you),
  * written for the right hand; the left is its mirror image. A fist stands a handle up in
  * front of the shoulder, tipped a little away and outward, knuckles ahead. An open hand hangs
- * in front of the other one with its back to you, fingers toward the middle of the view.
+ * palm down in front of the other one, its back up and toward you, fingers curling in toward
+ * the middle of the view.
  */
 const HOLD = {
   fist: { up: [0.234, 0.96, 0.175], ahead: [-0.28, 0.2, -1] },
-  open: { up: [-0.48, 0.42, 0.77], ahead: [-0.7, 0.33, -0.63] },
+  open: { up: [-0.3, 0.75, 0.6], ahead: [-0.72, 0.18, -0.67] },
 } as const satisfies Record<string, { up: Triple; ahead: Triple }>;
 
 /** The turn that stands `up` upright and points -z as near `ahead` as that allows. */
@@ -110,13 +111,13 @@ interface Grasp {
   closed?: boolean;
 }
 
-/** Loose and open, the way a hand hangs when it has nothing to do. */
+/** Loose, the way a hand hangs when it has nothing to do: fingers curled, the small ones most. */
 const OPEN: Grasp = {
   fingers: [
-    [-0.3, -0.7, -0.5],
-    [-0.38, -0.78, -0.55],
-    [-0.48, -0.82, -0.58],
-    [-0.58, -0.85, -0.6],
+    [-0.42, -0.85, -0.6],
+    [-0.52, -0.95, -0.65],
+    [-0.64, -1.0, -0.7],
+    [-0.76, -1.05, -0.72],
   ],
   spread: 0.035,
   thumb: [
