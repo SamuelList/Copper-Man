@@ -529,8 +529,8 @@ const FLOOR_SURFACE = /* glsl */ `
   // world, so the pattern never repeats with the tiles.)
   float copperPolish = 1.0 - smoothstep( 0.3, 0.6, roughnessFactor );
   float copperWear = copperBlotch( copperTile * 0.83 + 3.1 ) * 0.5 + copperBlotch( copperTile * 2.9 ) * 0.32 + copperBlotch( copperTile * vec2( 3.1, 11.0 ) ) * 0.18;
-  roughnessFactor = clamp( roughnessFactor + ( copperWear - 0.42 ) * 0.26 * copperPolish, 0.045, 1.0 );
-  diffuseColor.rgb *= 1.0 - 0.12 * smoothstep( 0.5, 0.95, copperWear ) * copperPolish;
+  roughnessFactor = clamp( roughnessFactor + ( copperWear - 0.42 ) * 0.4 * copperPolish, 0.045, 1.0 );
+  diffuseColor.rgb *= 1.0 - 0.2 * smoothstep( 0.45, 0.9, copperWear ) * copperPolish;
   vec3 copperPaint = texture2D( uFloorPaint, vec2( copperTile.x / uMapSize.x, 1.0 - copperTile.y / uMapSize.y ) ).rgb;
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.8, 0.76, 0.64 ), copperPaint.g );
   diffuseColor.rgb *= ( 1.0 - copperPaint.r ) * ( 1.0 - copperPaint.b );
